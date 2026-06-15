@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace GeekMagicClaudeUsageTray;
@@ -33,12 +34,134 @@ internal sealed class ClaudeUsageClient
 
     public string CreateLogSummary(JsonObject payload)
     {
-        return $"SESSION={FormatLimit(payload["five_hour"])}, 7D={FormatLimit(payload["seven_day"])}";
+        return string.Join(", ", new[]
+        {
+            FormatLimit("SESSION", payload["five_hour"], includeWhenMissing: true),
+            FormatLimit("7D", payload["seven_day"], includeWhenMissing: true),
+            FormatLimit("OPUS", payload["seven_day_opus"]),
+            FormatLimit("SONNET", payload["seven_day_sonnet"])
+        }.Where(summary => !string.IsNullOrWhiteSpace(summary)));
     }
 
-    private static string FormatLimit(JsonNode? limitNode)
+    private static string FormatLimit(string label, JsonNode? limitNode, bool includeWhenMissing = false)
     {
-        double? utilization = limitNode?["utilization"]?.GetValue<double?>();
-        return utilization.HasValue ? $"{Math.Round(utilization.Value)}%" : "n/a";
+        if (limitNode is not JsonObject limit)
+        {
+            return includeWhenMissing ? $"{label}=n/a" : "";
+        }
+
+        string percent = TryReadDouble(limit["utilization"], out double utilization)
+            ? $"{Math.Round(utilization)}%"
+            : "n/a";
+
+        return TryReadEpoch(limit["resets_at"], out long resetEpoch)
+            ? $"{label}={percent} (리셋까지 {FormatRemaining(resetEpoch)})"
+            : $"{label}={percent}";
+    }
+
+    private static bool TryReadDouble(JsonNode? node, out double value)
+    {
+        value = 0.0;
+        if (node is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            value = node.GetValue<double>();
+            return true;
+        }
+        catch
+        {
+            try
+            {
+                string? text = node.GetValue<string?>();
+                return double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+            }
+            catch
+            {
+                return false;
+            }
+        }
+    }
+
+    private static bool TryReadEpoch(JsonNode? node, out long epoch)
+    {
+        epoch = 0L;
+        if (node is null)
+        {
+            return false;
+        }
+
+        try
+        {
+            epoch = node.GetValue<long>();
+            return epoch > 0L;
+        }
+        catch
+        {
+            try
+            {
+                double numeric = node.GetValue<double>();
+                if (numeric > 0.0)
+                {
+                    epoch = Convert.ToInt64(Math.Floor(numeric));
+                    return true;
+                }
+            }
+            catch
+            {
+                // Fall through to string parsing.
+            }
+        }
+
+        try
+        {
+            string? text = node.GetValue<string?>();
+            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out epoch))
+            {
+                return epoch > 0L;
+            }
+
+            if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
+            {
+                epoch = parsed.ToUnixTimeSeconds();
+                return epoch > 0L;
+            }
+        }
+        catch
+        {
+            // Unsupported JSON value type.
+        }
+
+        return false;
+    }
+
+    private static string FormatRemaining(long resetEpoch)
+    {
+        TimeSpan remaining = DateTimeOffset.FromUnixTimeSeconds(resetEpoch) - DateTimeOffset.UtcNow;
+        if (remaining <= TimeSpan.Zero)
+        {
+            return "곧";
+        }
+
+        int days = (int)remaining.TotalDays;
+        if (days > 0)
+        {
+            return $"{days}일 {remaining.Hours}시간";
+        }
+
+        if (remaining.Hours > 0)
+        {
+            return $"{remaining.Hours}시간 {remaining.Minutes}분";
+        }
+
+        if (remaining.Minutes > 0)
+        {
+            return $"{remaining.Minutes}분 {remaining.Seconds}초";
+        }
+
+        return $"{Math.Max(1, remaining.Seconds)}초";
     }
 }

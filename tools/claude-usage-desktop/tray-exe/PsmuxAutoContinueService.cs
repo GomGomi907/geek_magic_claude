@@ -143,6 +143,7 @@ internal sealed class PsmuxAutoContinueService : IDisposable
         {
             try
             {
+                await RunPsmuxAsync(["send-keys", "-t", target, "Enter"], cancellationToken);
                 await RunPsmuxAsync(["send-keys", "-t", target, "-l", message], cancellationToken);
                 await RunPsmuxAsync(["send-keys", "-t", target, "Enter"], cancellationToken);
             }
