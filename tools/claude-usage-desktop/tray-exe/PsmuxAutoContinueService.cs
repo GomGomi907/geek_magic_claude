@@ -83,6 +83,19 @@ internal sealed class PsmuxAutoContinueService : IDisposable
             CancellationToken.None);
     }
 
+    public async Task SendManualAsync(CompanionConfig config, CancellationToken cancellationToken)
+    {
+        string[] targets = ParseTargets(config.PsmuxTargets).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (targets.Length == 0)
+        {
+            throw new InvalidOperationException("psmux panes를 입력해 주십시오.");
+        }
+
+        string message = NormalizeMessage(config.PsmuxMessage);
+        await SendToTargetsAsync(targets, message, cancellationToken);
+        await _logger.LogAsync($"psmux 수동 재개 메시지를 보냈습니다. targets={string.Join(", ", targets)}", cancellationToken);
+    }
+
     public void CancelPending()
     {
         CancellationTokenSource? previousCts;

@@ -46,6 +46,7 @@ internal sealed class MainForm : Form
     private readonly Button _pairButton = new() { Text = "페어링" };
     private readonly Button _captureButton = new() { Text = "로그인 캡처" };
     private readonly Button _pushButton = new() { Text = "Push Now" };
+    private readonly Button _sendPsmuxButton = new() { Text = "psmux 수동 전송" };
     private readonly Button _startLoopButton = new() { Text = "동기화 시작" };
     private readonly Button _stopLoopButton = new() { Text = "동기화 중지" };
     private readonly Button _deviceSettingsButton = new() { Text = "장치 설정" };
@@ -89,6 +90,7 @@ internal sealed class MainForm : Form
         _pairButton.Click += async (_, _) => await PairDeviceAsync();
         _captureButton.Click += async (_, _) => await CaptureSessionAsync();
         _pushButton.Click += async (_, _) => await PushNowAsync();
+        _sendPsmuxButton.Click += async (_, _) => await SendPsmuxNowAsync();
         _startLoopButton.Click += async (_, _) => await StartLoopAsync();
         _stopLoopButton.Click += (_, _) => StopLoop();
         _deviceSettingsButton.Click += async (_, _) => await OpenDeviceSettingsAsync();
@@ -161,6 +163,7 @@ internal sealed class MainForm : Form
         buttonRow.Controls.AddRange([
             _saveButton,
             _pushButton,
+            _sendPsmuxButton,
             _captureButton,
             _startLoopButton,
             _stopLoopButton,
@@ -191,6 +194,7 @@ internal sealed class MainForm : Form
         menu.Items.Add("열기", null, (_, _) => ShowFromTray());
         menu.Items.Add("페어링", null, async (_, _) => await PairDeviceAsync());
         menu.Items.Add("Push Now", null, async (_, _) => await PushNowAsync());
+        menu.Items.Add("psmux 수동 전송", null, async (_, _) => await SendPsmuxNowAsync());
         menu.Items.Add("로그인 캡처", null, async (_, _) => await CaptureSessionAsync());
         menu.Items.Add("장치 설정", null, async (_, _) => await OpenDeviceSettingsAsync());
         menu.Items.Add("동기화 시작", null, async (_, _) => await StartLoopAsync());
@@ -322,6 +326,24 @@ internal sealed class MainForm : Form
 
         RefreshStatus();
         UpdatePairingStatus();
+    }
+
+    private async Task SendPsmuxNowAsync()
+    {
+        try
+        {
+            await PersistStateAsync();
+            await SetStatusAsync("psmux 수동 전송을 시작했습니다.");
+            await _service.SendPsmuxMessageNowAsync(_config.Clone(), CancellationToken.None);
+            await SetStatusAsync("psmux 수동 재개 메시지를 전송했습니다.");
+        }
+        catch (Exception ex)
+        {
+            await _logger.LogAsync($"psmux 수동 전송에 실패했습니다: {ex.Message}");
+            await SetStatusAsync($"psmux 수동 전송에 실패했습니다. {ex.Message}");
+        }
+
+        RefreshStatus();
     }
 
     private async Task StartLoopAsync()
@@ -558,6 +580,7 @@ internal sealed class MainForm : Form
         ConfigureButton(_pairButton, 96, new Padding(0, 0, 8, 0));
         ConfigureButton(_saveButton, 112);
         ConfigureButton(_pushButton, 112);
+        ConfigureButton(_sendPsmuxButton, 152);
         ConfigureButton(_captureButton, 136);
         ConfigureButton(_startLoopButton, 136);
         ConfigureButton(_stopLoopButton, 136);

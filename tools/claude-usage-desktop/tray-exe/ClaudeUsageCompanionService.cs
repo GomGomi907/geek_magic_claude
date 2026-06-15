@@ -108,6 +108,19 @@ internal sealed class ClaudeUsageCompanionService : IDisposable
         _psmuxAutoContinue.CancelPending();
     }
 
+    public async Task SendPsmuxMessageNowAsync(CompanionConfig config, CancellationToken cancellationToken)
+    {
+        await _operationGate.WaitAsync(cancellationToken);
+        try
+        {
+            await _psmuxAutoContinue.SendManualAsync(config, cancellationToken);
+        }
+        finally
+        {
+            _operationGate.Release();
+        }
+    }
+
     public void Dispose()
     {
         StopLoop();
