@@ -1,6 +1,11 @@
 {
   "wifi_ssid": "",
   "wifi_password": "",
-  "api_token": "your_secure_token_here",
-  "lcd_rotation": 4
+  "api_token": "",
+  "timezone_offset_minutes": 540,
+  "lcd_rotation": 4,
+  "lcd_brightness": 100,
+  "claude_usage_layout": "B",
+  "startup_title": "CUBE SIGNAL",
+  "startup_subtitle": "HelloCubic Lite"
 }

@@ -32,6 +32,7 @@ class Gif {
 
     auto begin() -> bool;
     auto playOne(const String& path) -> bool;
+    auto drawStill(const String& path, int16_t x, int16_t y) -> bool;
     auto update() -> void;
     auto playAllFromLittleFS() -> bool;
     auto stop() -> void;

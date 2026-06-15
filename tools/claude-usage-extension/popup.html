@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>GeekMagic Claude Usage</title>
+    <style>
+      :root {
+        color-scheme: dark;
+        font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #1a1818;
+        color: #f4f0eb;
+      }
+      body {
+        width: 320px;
+        margin: 0;
+        padding: 16px;
+        background: #1a1818;
+      }
+      h1 {
+        font-size: 18px;
+        margin: 0 0 12px;
+      }
+      label {
+        display: block;
+        margin-top: 12px;
+        color: #d3cdc6;
+        font-size: 12px;
+      }
+      input {
+        box-sizing: border-box;
+        width: 100%;
+        margin-top: 5px;
+        padding: 9px 10px;
+        border: 1px solid #2d2a28;
+        border-radius: 6px;
+        background: #242220;
+        color: #f4f0eb;
+      }
+      button {
+        margin-top: 12px;
+        width: 100%;
+        padding: 9px 10px;
+        border: 0;
+        border-radius: 6px;
+        background: #d97a62;
+        color: #1a1818;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button.secondary {
+        background: #2d2a28;
+        color: #f4f0eb;
+      }
+      #status {
+        min-height: 36px;
+        margin-top: 12px;
+        color: #a89f91;
+        font-size: 12px;
+        line-height: 1.45;
+        white-space: pre-line;
+      }
+    </style>
+  </head>
+  <body>
+    <h1>GeekMagic Claude Usage</h1>
+
+    <label for="deviceUrl">GeekMagic URL</label>
+    <input id="deviceUrl" placeholder="http://192.168.4.1" />
+
+    <label for="token">GeekMagic API token</label>
+    <input id="token" type="password" autocomplete="off" />
+
+    <label for="interval">Update interval, minutes</label>
+    <input id="interval" type="number" min="1" step="1" />
+
+    <button id="save" type="button">Save Settings</button>
+    <button id="push" type="button" class="secondary">Push Now</button>
+    <button id="openClaude" type="button" class="secondary">Open Claude.ai</button>
+
+    <div id="status">Checking helper...</div>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

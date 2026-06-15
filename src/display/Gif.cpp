@@ -473,6 +473,52 @@ auto Gif::playOne(const String& path) -> bool {
     return true;
 }
 
+auto Gif::drawStill(const String& path, int16_t x, int16_t y) -> bool {
+    if (m_gif == nullptr) {
+        if (!begin()) {
+            return false;
+        }
+    }
+
+    m_havePrev = false;
+    m_prevDisposal = 0;
+    m_prevHadTransparency = false;
+    m_prevX = 0;
+    m_prevY = 0;
+    m_prevW = 0;
+    m_prevH = 0;
+    m_prevBg = 0;
+    m_curDisposal = 0;
+    m_curHadTransparency = false;
+    m_curX = 0;
+    m_curY = 0;
+    m_curW = 0;
+    m_curH = 0;
+    m_curBg = 0;
+    m_inFrameWrite = false;
+    m_offsetX = x;
+    m_offsetY = y;
+    m_centered = true;
+    m_currentPath = path;
+
+    m_gif->begin(GIF_PALETTE_RGB565_LE);
+    if (m_gif->open(path.c_str(), gifOpenFile, gifCloseFile, gifReadFile, gifSeekFile, gifDraw) <= 0) {
+        return false;
+    }
+
+    int delayMsFromGif = 0;
+    const int result = m_gif->playFrame(false, &delayMsFromGif, nullptr);
+    yield();
+    m_gif->close();
+
+    m_playing = false;
+    m_playRequested = false;
+    m_stopRequested = false;
+    m_loopEnabled = false;
+
+    return result > 0;
+}
+
 /**
  * @brief Update the GIF playback, should be called regularly
  *

@@ -164,7 +164,8 @@ def build_openapi(annotations):
         requestBody = a.get('requestBody')
         responses = a.get('responses') or '200:application/json'
         version = a.get('version') or _derive_version(path)
-        requiresAuth = a.get('requiresAuth') == 'true'
+        auth_mode = (a.get('requiresAuth') or '').lower()
+        requiresAuth = auth_mode in ('true', 'conditional')
 
         full_path = path
         if version and not path.startswith('/api/'):
@@ -191,11 +192,24 @@ def build_openapi(annotations):
             tags_seen.add(group)
 
         # Add security requirement and description for authenticated endpoints
-        if requiresAuth:
+        if auth_mode == 'true':
             op['security'] = [{'bearerAuth': []}]
             op['description'] = '**Requires Authentication** - This endpoint requires a valid bearer token in the Authorization header.'
             if summary:
                 op['description'] = f"**Requires Authentication** - {summary}. This endpoint requires a valid bearer token in the Authorization header."
+        elif auth_mode == 'conditional':
+            op['security'] = [{}, {'bearerAuth': []}]
+            op['description'] = (
+                '**Conditional Authentication** - '
+                'This endpoint accepts unauthenticated requests while the device is in AP setup mode. '
+                'In normal network mode, send a valid bearer token in the Authorization header.'
+            )
+            if summary:
+                op['description'] = (
+                    f"**Conditional Authentication** - {summary}. "
+                    'This endpoint accepts unauthenticated requests while the device is in AP setup mode. '
+                    'In normal network mode, send a valid bearer token in the Authorization header.'
+                )
         
         # parse responses like 200:application/json,404:application/json
         for resp in [r.strip() for r in responses.split(',') if r.strip()]:

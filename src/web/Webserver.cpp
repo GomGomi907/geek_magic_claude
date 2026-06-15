@@ -251,6 +251,7 @@ void Webserver::registerGenericStaticFallback(  // NOLINT(readability-convert-me
             _server.sendHeader("Access-Control-Allow-Origin", "*");
             _server.sendHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
             _server.sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+            _server.sendHeader("Access-Control-Allow-Private-Network", "true");
             _server.sendHeader("Access-Control-Max-Age", "3600");
             _server.send(HTTP_CODE_OK);
             return;

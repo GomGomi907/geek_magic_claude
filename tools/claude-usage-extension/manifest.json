@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "GeekMagic Claude Usage",
+  "version": "0.1.0",
+  "description": "Push Claude.ai usage to a GeekMagic display through the native helper.",
+  "permissions": ["alarms", "cookies", "nativeMessaging", "storage"],
+  "host_permissions": ["https://claude.ai/*"],
+  "background": {
+    "service_worker": "service_worker.js",
+    "type": "module"
+  },
+  "action": {
+    "default_title": "GeekMagic Claude Usage",
+    "default_popup": "popup.html"
+  }
+}

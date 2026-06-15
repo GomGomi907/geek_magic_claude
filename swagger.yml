@@ -3,7 +3,8 @@ info:
   title: "GeekMagic-Open-Firmware API"
   version: "1.0.0"
 servers:
-  - url: "http://{host}/"
+  -
+    url: "http://{host}/"
     description: "API Server for version 1"
     variables:
       host:
@@ -29,11 +30,14 @@ paths:
       tags:
         - "WiFi"
       security:
-        - bearerAuth: []
-      description: "**Requires Authentication** - Scan available WiFi networks. This endpoint requires a valid bearer token in the Authorization header."
+        -
+
+        -
+          bearerAuth: []
+      description: "**Conditional Authentication** - Scan available WiFi networks. This endpoint accepts unauthenticated requests while the device is in AP setup mode. In normal network mode, send a valid bearer token in the Authorization header."
   /api/v1/wifi/connect:
     post:
-      summary: "Connect to a WiFi network"
+      summary: "Save WiFi credentials"
       operationId: "op_v1_post_api_v1_wifi_connect"
       responses:
         200:
@@ -57,8 +61,11 @@ paths:
       tags:
         - "WiFi"
       security:
-        - bearerAuth: []
-      description: "**Requires Authentication** - Connect to a WiFi network. This endpoint requires a valid bearer token in the Authorization header."
+        -
+
+        -
+          bearerAuth: []
+      description: "**Conditional Authentication** - Save WiFi credentials. This endpoint accepts unauthenticated requests while the device is in AP setup mode. In normal network mode, send a valid bearer token in the Authorization header."
       requestBody:
         content:
           application/json:
@@ -76,6 +83,64 @@ paths:
                 ssid: "MyNetwork"
                 password: "password123"
         required: true
+  /api/v1/wifi/forget:
+    post:
+      summary: "Clear saved WiFi credentials and reboot"
+      operationId: "op_v1_post_api_v1_wifi_forget"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        500:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "WiFi"
+      security:
+        -
+          bearerAuth: []
+      description: "**Requires Authentication** - Clear saved WiFi credentials and reboot. This endpoint requires a valid bearer token in the Authorization header."
+  /api/v1/factory/reset:
+    post:
+      summary: "Reset WiFi and token for first-run setup and reboot"
+      operationId: "op_v1_post_api_v1_factory_reset"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        500:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "System"
+      security:
+        -
+          bearerAuth: []
+      description: "**Requires Authentication** - Reset WiFi and token for first-run setup and reboot. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/wifi/status:
     get:
       summary: "Get WiFi connection status"
@@ -96,8 +161,11 @@ paths:
       tags:
         - "WiFi"
       security:
-        - bearerAuth: []
-      description: "**Requires Authentication** - Get WiFi connection status. This endpoint requires a valid bearer token in the Authorization header."
+        -
+
+        -
+          bearerAuth: []
+      description: "**Conditional Authentication** - Get WiFi connection status. This endpoint accepts unauthenticated requests while the device is in AP setup mode. In normal network mode, send a valid bearer token in the Authorization header."
   /api/v1/ntp/sync:
     post:
       summary: "Trigger NTP sync"
@@ -118,7 +186,8 @@ paths:
       tags:
         - "NTP"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Trigger NTP sync. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/ntp/status:
     get:
@@ -140,7 +209,8 @@ paths:
       tags:
         - "NTP"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Get NTP status. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/ntp/config:
     get:
@@ -162,7 +232,8 @@ paths:
       tags:
         - "NTP"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Get NTP configuration. This endpoint requires a valid bearer token in the Authorization header."
     post:
       summary: "Set NTP configuration"
@@ -189,7 +260,8 @@ paths:
       tags:
         - "NTP"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Set NTP configuration. This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -199,10 +271,14 @@ paths:
               properties:
                 ntp_server:
                   type: "string"
+                timezone_offset_minutes:
+                  type: "integer"
               required:
                 - "ntp_server"
+                - "timezone_offset_minutes"
               example:
                 ntp_server: "pool.ntp.org"
+                timezone_offset_minutes: 540
         required: true
   /api/v1/display/rotation:
     get:
@@ -224,7 +300,8 @@ paths:
       tags:
         - "Display"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Get display rotation. This endpoint requires a valid bearer token in the Authorization header."
     post:
       summary: "Set display rotation"
@@ -251,7 +328,8 @@ paths:
       tags:
         - "Display"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Set display rotation. This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -265,6 +343,201 @@ paths:
                 - "rotation"
               example:
                 rotation: 4
+        required: true
+  /api/v1/display/brightness:
+    get:
+      summary: "Get display brightness"
+      operationId: "op_v1_get_api_v1_display_brightness"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Display"
+      security:
+        -
+          bearerAuth: []
+      description: "**Requires Authentication** - Get display brightness. This endpoint requires a valid bearer token in the Authorization header."
+    post:
+      summary: "Set display brightness"
+      operationId: "op_v1_post_api_v1_display_brightness"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        400:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Display"
+      security:
+        -
+          bearerAuth: []
+      description: "**Requires Authentication** - Set display brightness. This endpoint requires a valid bearer token in the Authorization header."
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: "object"
+              properties:
+                brightness:
+                  type: "integer"
+              required:
+                - "brightness"
+              example:
+                brightness: 75
+        required: true
+  /api/v1/claude/usage:
+    get:
+      summary: "Get latest pushed Claude usage snapshot"
+      operationId: "op_v1_get_api_v1_claude_usage"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Claude"
+      security:
+        -
+          bearerAuth: []
+      description: "**Requires Authentication** - Get latest pushed Claude usage snapshot. This endpoint requires a valid bearer token in the Authorization header."
+    post:
+      summary: "Push a Claude usage snapshot"
+      operationId: "op_v1_post_api_v1_claude_usage"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        400:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Claude"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: "object"
+        required: true
+    delete:
+      summary: "Clear the Claude usage display"
+      operationId: "op_v1_delete_api_v1_claude_usage"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Claude"
+  /api/v1/claude/usage/layout:
+    get:
+      summary: "Get Claude usage display layout"
+      operationId: "op_v1_get_api_v1_claude_usage_layout"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Claude"
+      security:
+        -
+          bearerAuth: []
+      description: "**Requires Authentication** - Get Claude usage display layout. This endpoint requires a valid bearer token in the Authorization header."
+    post:
+      summary: "Set Claude usage display layout"
+      operationId: "op_v1_post_api_v1_claude_usage_layout"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        400:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        401:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Claude"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: "object"
+              properties:
+                layout:
+                  type: "string"
+              required:
+                - "layout"
+              example:
+                layout: "A"
         required: true
   /api/v1/reboot:
     post:
@@ -286,7 +559,8 @@ paths:
       tags:
         - "System"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Reboot the device. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/ota/fw:
     post:
@@ -308,7 +582,8 @@ paths:
       tags:
         - "OTA"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Upload firmware (OTA). This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -336,7 +611,8 @@ paths:
       tags:
         - "OTA"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Upload filesystem (OTA). This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -364,7 +640,8 @@ paths:
       tags:
         - "OTA"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Get OTA status. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/ota/cancel:
     post:
@@ -386,7 +663,8 @@ paths:
       tags:
         - "OTA"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Cancel OTA. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/gif:
     post:
@@ -408,7 +686,8 @@ paths:
       tags:
         - "GIF"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Upload a GIF. This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -447,7 +726,8 @@ paths:
       tags:
         - "GIF"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Delete a GIF by name. This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -481,7 +761,8 @@ paths:
       tags:
         - "GIF"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - List GIFs. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/gif/play:
     post:
@@ -515,7 +796,8 @@ paths:
       tags:
         - "GIF"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Play a GIF by name. This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -550,7 +832,8 @@ paths:
       tags:
         - "GIF"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Stop GIF playback. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/token/check:
     get:
@@ -572,7 +855,8 @@ paths:
       tags:
         - "Authentication"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Check bearer token validity. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/token/save:
     post:
@@ -600,7 +884,8 @@ paths:
       tags:
         - "Authentication"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Save a new bearer token. This endpoint requires a valid bearer token in the Authorization header."
       requestBody:
         content:
@@ -615,6 +900,50 @@ paths:
               example:
                 token: "your_secure_token_value"
         required: true
+  /api/v1/pairing/token:
+    post:
+      summary: "Pair a desktop app using the on-screen pairing code"
+      operationId: "op_v1_post_api_v1_pairing_token"
+      responses:
+        200:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        400:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        403:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+        500:
+          description: ""
+          content:
+            application/json:
+              schema:
+                type: "object"
+      tags:
+        - "Authentication"
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: "object"
+              properties:
+                code:
+                  type: "string"
+              required:
+                - "code"
+              example:
+                code: "ABCD-2345"
+        required: true
   /api/v1/logs:
     get:
       summary: "Get recent logs"
@@ -626,13 +955,6 @@ paths:
             application/json:
               schema:
                 type: "object"
-                properties:
-                  logs:
-                    type: "array"
-                    items:
-                      type: "string"
-                  count:
-                    type: "integer"
         401:
           description: ""
           content:
@@ -642,7 +964,8 @@ paths:
       tags:
         - "System"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Get recent logs. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/logs/download:
     get:
@@ -654,7 +977,7 @@ paths:
           content:
             text/plain:
               schema:
-                type: "string"
+                type: "object"
         401:
           description: ""
           content:
@@ -664,7 +987,8 @@ paths:
       tags:
         - "System"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Download logs as text file. This endpoint requires a valid bearer token in the Authorization header."
   /api/v1/logs/clear:
     post:
@@ -686,7 +1010,8 @@ paths:
       tags:
         - "System"
       security:
-        - bearerAuth: []
+        -
+          bearerAuth: []
       description: "**Requires Authentication** - Clear log buffer. This endpoint requires a valid bearer token in the Authorization header."
 components:
   securitySchemes:
@@ -696,15 +1021,27 @@ components:
       bearerFormat: "Token"
       description: "Bearer token authentication. Include the token in the Authorization header as: Bearer <token>"
 tags:
-  - name: "Authentication"
+  -
+    name: "Authentication"
     description: "API Authentication endpoints"
-  - name: "GIF"
+  -
+    name: "Claude"
+    description: "API Claude endpoints"
+  -
+    name: "Display"
+    description: "API Display endpoints"
+  -
+    name: "GIF"
     description: "API GIF endpoints"
-  - name: "NTP"
+  -
+    name: "NTP"
     description: "API NTP endpoints"
-  - name: "OTA"
+  -
+    name: "OTA"
     description: "API OTA endpoints"
-  - name: "System"
+  -
+    name: "System"
     description: "API System endpoints"
-  - name: "WiFi"
+  -
+    name: "WiFi"
     description: "API WiFi endpoints"

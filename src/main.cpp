@@ -31,6 +31,7 @@
 #include "web/Webserver.h"
 #include "web/Api.h"
 #include "ntp/NTPClient.h"
+#include "claude/ClaudeUsage.h"
 #include <array>
 
 ConfigManager configManager;
@@ -78,14 +79,11 @@ static void formatBytes(size_t value, char* outBuf, size_t outBufSize) {
 }
 
 /**
- * @brief Check whether LittleFS contains at least one entry
+ * @brief Check whether LittleFS contains the bundled static web UI
  *
- * @return true if filesystem root has any file/dir entry
+ * @return true if the expected static web UI entrypoint exists
  */
-static auto littleFsHasEntries() -> bool {
-    Dir dir = LittleFS.openDir("/");
-    return dir.next();
-}
+static auto littleFsHasStaticWebUi() -> bool { return LittleFS.exists("/web/index.html"); }
 
 /**
  * @brief Initializes the system
@@ -105,9 +103,9 @@ void setup() {
     if (!littleFsMounted) {
         Logger::error("Failed to mount LittleFS");
         Logger::warn("LittleFS unavailable, static web UI disabled", "Global");
-    } else if (!littleFsHasEntries()) {
+    } else if (!littleFsHasStaticWebUi()) {
         littleFsReadyForStatic = false;
-        Logger::warn("LittleFS mounted but empty, static web UI disabled", "Global");
+        Logger::warn("LittleFS mounted but bundled static web UI is missing", "Global");
     }
 
     SecureStorage::setSalt(KV_SALT_STR);
@@ -156,7 +154,7 @@ void setup() {
 
     if (!littleFsReadyForStatic) {
         httpUpdater.setup(&webserver->raw(), "/legacyupdate");
-        Logger::warn("Enabled legacy OTA route because LittleFS is unavailable or empty", "Global");
+        Logger::warn("Enabled legacy OTA route because LittleFS is unavailable or missing the bundled web UI", "Global");
     } else {
         webserver->serveStaticC("/", "/web/index.html", "text/html");
         webserver->serveStaticC("/config.json", "/config.json", "application/json");
@@ -167,7 +165,8 @@ void setup() {
 
     delay(LOADING_DELAY_MS);
 
-    DisplayManager::drawStartup(wifiManager->getIP().toString());
+    DisplayManager::drawStartup(wifiManager->getIP().toString(), wifiManager->isApMode(), wifiManager->getApSsid(),
+                                wifiManager->getApPassword(), wifiManager->getPairingCode());
 
     // enable watchdog before going to loop()
     // 2 seconds should be way more than the main loop needs to do stuff
@@ -184,6 +183,7 @@ void loop() {
     }
 
     DisplayManager::update();
+    ClaudeUsage::tick();
 
     static unsigned long last_free_heap_log = 0;
     static constexpr unsigned long FREE_HEAP_LOG_INTERVAL_MS = 10000UL;

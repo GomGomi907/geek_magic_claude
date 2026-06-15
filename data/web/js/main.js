@@ -9,6 +9,8 @@ document.addEventListener("alpine:init", () => {
   if (typeof ntpHandler !== "undefined") Alpine.data("ntpHandler", ntpHandler);
   if (typeof rotationHandler !== "undefined")
     Alpine.data("rotationHandler", rotationHandler);
+  if (typeof claudeUsageHandler !== "undefined")
+    Alpine.data("claudeUsageHandler", claudeUsageHandler);
   if (typeof rebootHandler !== "undefined")
     Alpine.data("rebootHandler", rebootHandler);
   if (typeof tokenHandler !== "undefined")

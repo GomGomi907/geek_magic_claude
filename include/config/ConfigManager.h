@@ -51,17 +51,33 @@ class ConfigManager {
     void setApiToken(const char* newApiToken);
     uint8_t getLCDRotation() const;
     void setLCDRotation(uint8_t newRotation);
+    uint8_t getLCDBrightness() const;
+    void setLCDBrightness(uint8_t newBrightness);
     uint32_t getLCDSpiHz() const;
+    const char* getStartupTitle() const;
+    const char* getStartupSubtitle() const;
+    void setStartupTitle(const char* title);
+    void setStartupSubtitle(const char* subtitle);
+    const char* getClaudeUsageLayout() const;
+    void setClaudeUsageLayout(const char* layout);
+    int16_t getTimezoneOffsetMinutes() const;
+    void setTimezoneOffsetMinutes(int16_t offsetMinutes);
 
    public:
     uint8_t getLCDRotationSafe() const { return lcd_rotation; }
+    uint8_t getLCDBrightnessSafe() const { return lcd_brightness; }
     std::string ssid;
     std::string password;
     std::string api_token;
     std::string filename;
     SecureStorage secure;
     uint8_t lcd_rotation = 4;
+    uint8_t lcd_brightness = 100;
     std::string ntp_server;
+    int16_t timezone_offset_minutes = 540;
+    std::string startup_title = "GeekMagic Control";
+    std::string startup_subtitle = "SmallTV-Ultra";
+    std::string claude_usage_layout = "B";
 
     const char* getNtpServer() const { return ntp_server.c_str(); }
     void setNtpServer(const char* s) {

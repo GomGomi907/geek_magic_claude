@@ -22,6 +22,8 @@
 #include <array>
 #include <algorithm>
 #include <Arduino.h>
+#include <ctime>
+#include <cstring>
 
 #include "project_version.h"
 #include "display/DisplayManager.h"
@@ -29,6 +31,27 @@
 #include "display/Gif.h"
 
 static Gif* g_gif = nullptr;
+enum class PendingGifAction : uint8_t { None = 0, Start, ShowStill, Stop };
+static PendingGifAction g_pendingGifAction = PendingGifAction::None;
+static constexpr size_t GIF_PATH_BUF_SIZE = 96;
+static constexpr uint32_t GIF_ACTION_DEFER_MS = 250;
+static char g_pendingGifPath[GIF_PATH_BUF_SIZE] = {0};
+static uint32_t g_pendingGifTimeMs = 0;
+static uint32_t g_pendingGifDueMs = 0;
+static uint32_t g_activeGifStopAtMs = 0;
+static int16_t g_pendingGifX = 0;
+static int16_t g_pendingGifY = 0;
+
+struct StartupScreenState {
+    bool active = false;
+    bool setupMode = false;
+    bool lastClockSynced = false;
+    time_t lastClockEpoch = static_cast<time_t>(-1);
+    String lastClockText;
+    String lastClockNote;
+};
+
+static StartupScreenState g_startupScreenState;
 
 extern ConfigManager configManager;
 
@@ -37,11 +60,40 @@ static Arduino_ST7789 g_lcd = Arduino_ST7789(&g_lcdBus, -1, 0, true, LCD_W, LCD_
 
 static constexpr uint32_t LCD_HARDWARE_RESET_DELAY_MS = 120;
 static constexpr uint32_t LCD_BEGIN_DELAY_MS = 10;
+static constexpr uint16_t LCD_BACKLIGHT_PWM_RANGE = 1023;
+static constexpr uint32_t LCD_BACKLIGHT_PWM_HZ = 1000;
+static constexpr uint8_t LCD_BACKLIGHT_MIN_PERCENT = 0;
+static constexpr uint8_t LCD_BACKLIGHT_MAX_PERCENT = 100;
 static constexpr int16_t DISPLAY_PADDING = 10;
 static constexpr int16_t DISPLAY_INFO_Y = 100;
+static constexpr auto displayRgb565(uint8_t r, uint8_t g, uint8_t b) -> uint16_t {
+    return static_cast<uint16_t>(((r & 0xF8U) << 8U) | ((g & 0xFCU) << 3U) | (b >> 3U));
+}
+static constexpr uint16_t LCD_DEEP_NAVY = 0x0842;
+static constexpr uint16_t LCD_PANEL = 0x18C3;
+static constexpr uint16_t LCD_CYAN = 0x4FDF;
+static constexpr uint16_t LCD_MINT = 0x8FF1;
+static constexpr uint16_t LCD_AMBER = 0xFD20;
+static constexpr uint16_t LCD_CORAL = 0xF9C8;
+static constexpr uint16_t LCD_BOOT_BG = displayRgb565(0x1A, 0x18, 0x18);
+static constexpr uint16_t LCD_BOOT_PANEL = displayRgb565(0x24, 0x22, 0x20);
+static constexpr uint16_t LCD_BOOT_PANEL_EDGE = displayRgb565(0x2D, 0x2A, 0x28);
+static constexpr uint16_t LCD_BOOT_TERRACOTTA = displayRgb565(0xD9, 0x7A, 0x62);
+static constexpr uint16_t LCD_BOOT_TAUPE = displayRgb565(0xA8, 0x9F, 0x91);
+static constexpr uint16_t LCD_BOOT_TEXT = displayRgb565(0xF4, 0xF0, 0xEB);
+static constexpr uint16_t LCD_BOOT_SUBTEXT = displayRgb565(0xD3, 0xCD, 0xC6);
+static constexpr time_t DISPLAY_CLOCK_REASONABLE_EPOCH = 1600000000UL;
 
 static constexpr int WRAP_MAX_CHARS = 128;
 static constexpr int WRAP_MAX_LINE_SLOTS = 10;
+
+static auto displayRecoveryModeEnabled() -> bool {
+#ifdef GEEKMAGIC_HEADLESS_RECOVERY
+    return true;
+#else
+    return false;
+#endif
+}
 
 /**
  * @brief Push the current line buffer into the output lines array
@@ -207,16 +259,47 @@ static constexpr uint8_t ST7789_ADDR_END_LOW = 0xEF;
  *
  * @return Pointer to the Arduino_GFX instance
  */
-auto DisplayManager::getGfx() -> Arduino_GFX* { return &g_lcd; }
+auto DisplayManager::getGfx() -> Arduino_GFX* {
+    if (displayRecoveryModeEnabled()) {
+        return nullptr;
+    }
 
-/**
- * @brief Turn the LCD backlight on
- *
- * @return void
- */
+    return &g_lcd;
+}
+
+static auto clampBacklightPercent(uint8_t brightnessPercent) -> uint8_t {
+    if (brightnessPercent < LCD_BACKLIGHT_MIN_PERCENT) {
+        return LCD_BACKLIGHT_MIN_PERCENT;
+    }
+    if (brightnessPercent > LCD_BACKLIGHT_MAX_PERCENT) {
+        return LCD_BACKLIGHT_MAX_PERCENT;
+    }
+
+    return brightnessPercent;
+}
+
 static inline void lcdBacklightOn() {
     pinMode((uint8_t)LCD_BACKLIGHT_GPIO, OUTPUT);
     digitalWrite((uint8_t)LCD_BACKLIGHT_GPIO, LCD_BACKLIGHT_ACTIVE_LOW ? LOW : HIGH);
+}
+
+static auto backlightPercentToPwmDuty(uint8_t brightnessPercent) -> uint16_t {
+    const uint8_t clamped = clampBacklightPercent(brightnessPercent);
+    const uint32_t scaledSquared = static_cast<uint32_t>(clamped) * static_cast<uint32_t>(clamped);
+    uint16_t pwmOnDuty =
+        static_cast<uint16_t>((scaledSquared * static_cast<uint32_t>(LCD_BACKLIGHT_PWM_RANGE) + 9999U) / 10000U);
+    if (clamped > 0 && pwmOnDuty == 0) {
+        pwmOnDuty = 1;
+    }
+
+    return LCD_BACKLIGHT_ACTIVE_LOW ? static_cast<uint16_t>(LCD_BACKLIGHT_PWM_RANGE - pwmOnDuty) : pwmOnDuty;
+}
+
+static inline void lcdSetBacklightBrightness(uint8_t brightnessPercent) {
+    const uint8_t clamped = clampBacklightPercent(brightnessPercent);
+    analogWriteRange(LCD_BACKLIGHT_PWM_RANGE);
+    analogWriteFreq(LCD_BACKLIGHT_PWM_HZ);
+    analogWrite((uint8_t)LCD_BACKLIGHT_GPIO, backlightPercentToPwmDuty(clamped));
 }
 
 /**
@@ -372,6 +455,8 @@ static void lcdHardReset() {
 static void lcdEnsureInit() {
     Logger::info("Initialization started", "DisplayManager");
 
+    // Keep recovery visible during boot. Saved brightness is applied later,
+    // after Wi-Fi/AP and the startup screen are already available.
     lcdBacklightOn();
 
     uint8_t rotation = configManager.getLCDRotationSafe();
@@ -535,6 +620,7 @@ static void lcdDrawTextWrapped(int16_t startX, int16_t startY, const String& tex
     for (int li = 0; li < lineCount; ++li) {
         g_lcd.setCursor(startX, static_cast<int16_t>(startY + li * charH));
         g_lcd.print(lines[li].data());
+        yield();
     }
 }
 
@@ -545,7 +631,14 @@ static void lcdDrawTextWrapped(int16_t startX, int16_t startY, const String& tex
  *
  * @return void
  */
-auto DisplayManager::begin() -> void { lcdEnsureInit(); }
+auto DisplayManager::begin() -> void {
+    if (displayRecoveryModeEnabled()) {
+        Logger::warn("Headless recovery mode enabled, skipping display init", "DisplayManager");
+        return;
+    }
+
+    lcdEnsureInit();
+}
 
 /**
  * @brief Apply a new display rotation at runtime
@@ -554,11 +647,141 @@ auto DisplayManager::begin() -> void { lcdEnsureInit(); }
  *
  * @return void
  */
-auto DisplayManager::setRotation(uint8_t rotation, String currentIP) -> void {
+auto DisplayManager::setRotation(uint8_t rotation, String currentIP, bool setupMode, String setupSsid,
+                                 String setupPassword, String pairingCode) -> void {
+    if (displayRecoveryModeEnabled()) {
+        Logger::warn("Rotation update ignored in headless recovery mode", "DisplayManager");
+        return;
+    }
+
     g_lcd.setRotation(rotation);
-    DisplayManager::drawStartup(currentIP);
+    DisplayManager::drawStartup(currentIP, setupMode, setupSsid, setupPassword, pairingCode);
 
     Logger::info(("Rotation set to " + String(rotation)).c_str(), "DisplayManager");
+}
+
+auto DisplayManager::setBrightness(uint8_t brightnessPercent) -> void {
+    if (displayRecoveryModeEnabled()) {
+        Logger::warn("Brightness update ignored in headless recovery mode", "DisplayManager");
+        return;
+    }
+
+    const uint8_t clamped = clampBacklightPercent(brightnessPercent);
+    lcdSetBacklightBrightness(clamped);
+
+    Logger::info(("Backlight brightness set to " + String(clamped) + "% (pwm=" +
+                  String(backlightPercentToPwmDuty(clamped)) + ")")
+                     .c_str(),
+                 "DisplayManager");
+}
+
+static auto lcdTextPixelWidth(const String& text, uint8_t textSize) -> int16_t {
+    return static_cast<int16_t>(text.length() * 6U * textSize);
+}
+
+static auto lcdCenteredX(const String& text, uint8_t textSize) -> int16_t {
+    const int16_t width = lcdTextPixelWidth(text, textSize);
+    if (width >= LCD_W) {
+        return 0;
+    }
+
+    return static_cast<int16_t>((LCD_W - width) / 2);
+}
+
+static void lcdDrawCentered(const String& text, int16_t y, uint8_t textSize, uint16_t fgColor, uint16_t bgColor) {
+    DisplayManager::drawTextWrapped(lcdCenteredX(text, textSize), y, text, textSize, fgColor, bgColor, false);
+}
+
+static void lcdDrawCenteredPill(const String& text, int16_t y, uint8_t textSize, uint16_t fgColor, uint16_t fillColor,
+                                uint16_t edgeColor) {
+    int16_t width = static_cast<int16_t>(lcdTextPixelWidth(text, textSize) + 28);
+    if (width < 144) {
+        width = 144;
+    }
+    if (width > 204) {
+        width = 204;
+    }
+
+    const int16_t height = static_cast<int16_t>((8 * textSize) + 18);
+    const int16_t x = static_cast<int16_t>((LCD_W - width) / 2);
+
+    g_lcd.fillRoundRect(x, y, width, height, 8, fillColor);
+    g_lcd.drawRoundRect(x, y, width, height, 8, edgeColor);
+    lcdDrawCentered(text, static_cast<int16_t>(y + 9), textSize, fgColor, fillColor);
+}
+
+static auto normalizeSetupValue(String value, const String& fallback) -> String {
+    value.trim();
+    return value.length() == 0 ? fallback : value;
+}
+
+static void clearStartupClockCache() {
+    g_startupScreenState.lastClockEpoch = static_cast<time_t>(-1);
+    g_startupScreenState.lastClockSynced = false;
+    g_startupScreenState.lastClockText = "";
+    g_startupScreenState.lastClockNote = "";
+}
+
+static void formatTimezoneOffsetLabel(char* out, size_t outSize) {
+    const int offsetMinutes = configManager.getTimezoneOffsetMinutes();
+    const char sign = offsetMinutes >= 0 ? '+' : '-';
+    const int absoluteOffset = abs(offsetMinutes);
+    snprintf(out, outSize, "UTC%c%02d:%02d", sign, absoluteOffset / 60, absoluteOffset % 60);
+}
+
+static void buildStartupClockStrings(time_t& nowEpoch, String& clockText, String& noteText, bool& synced) {
+    nowEpoch = time(nullptr);
+    if (nowEpoch <= DISPLAY_CLOCK_REASONABLE_EPOCH) {
+        clockText = "--:--:--";
+        noteText = "NTP SYNCING";
+        synced = false;
+        return;
+    }
+
+    struct tm* timeInfo = localtime(&nowEpoch);
+    if (timeInfo == nullptr) {
+        clockText = "--:--:--";
+        noteText = "TIME ERROR";
+        synced = false;
+        return;
+    }
+
+    char clockBuf[16];
+    char noteBuf[16];
+    snprintf(clockBuf, sizeof(clockBuf), "%02d:%02d:%02d", timeInfo->tm_hour, timeInfo->tm_min, timeInfo->tm_sec);
+    formatTimezoneOffsetLabel(noteBuf, sizeof(noteBuf));
+
+    clockText = clockBuf;
+    noteText = noteBuf;
+    synced = true;
+}
+
+static void drawStartupClockArea(bool force) {
+    if (!g_startupScreenState.active || g_startupScreenState.setupMode) {
+        return;
+    }
+
+    time_t nowEpoch = 0;
+    String clockText;
+    String noteText;
+    bool synced = false;
+    buildStartupClockStrings(nowEpoch, clockText, noteText, synced);
+
+    if (!force && g_startupScreenState.lastClockEpoch == nowEpoch && g_startupScreenState.lastClockText == clockText &&
+        g_startupScreenState.lastClockNote == noteText && g_startupScreenState.lastClockSynced == synced) {
+        return;
+    }
+
+    g_lcd.fillRect(34, 118, 172, 54, LCD_BOOT_PANEL);
+    lcdDrawCentered(synced ? "DEVICE CLOCK" : "NTP SYNC", 120, 1, LCD_BOOT_TAUPE, LCD_BOOT_PANEL);
+    DisplayManager::drawTextWrapped(lcdCenteredX(clockText, 3), 134, clockText, 3,
+                                    synced ? LCD_BOOT_TEXT : LCD_BOOT_SUBTEXT, LCD_BOOT_PANEL, false);
+    lcdDrawCentered(noteText, 162, 1, synced ? LCD_BOOT_SUBTEXT : LCD_BOOT_TERRACOTTA, LCD_BOOT_PANEL);
+
+    g_startupScreenState.lastClockEpoch = nowEpoch;
+    g_startupScreenState.lastClockText = clockText;
+    g_startupScreenState.lastClockNote = noteText;
+    g_startupScreenState.lastClockSynced = synced;
 }
 
 /**
@@ -566,37 +789,90 @@ auto DisplayManager::setRotation(uint8_t rotation, String currentIP) -> void {
  *
  * @return void
  */
-auto DisplayManager::drawStartup(String currentIP) -> void {
-    int constexpr rgbDelayMs = 1000;
+auto DisplayManager::drawStartup(String currentIP, bool setupMode, String setupSsid, String setupPassword,
+                                 String pairingCode) -> void {
+    if (displayRecoveryModeEnabled()) {
+        return;
+    }
 
-    g_lcd.fillScreen(LCD_RED);
-    delay(rgbDelayMs);
-    g_lcd.fillScreen(LCD_GREEN);
-    delay(rgbDelayMs);
-    g_lcd.fillScreen(LCD_BLUE);
-    delay(rgbDelayMs);
+    if (setupMode) {
+        g_startupScreenState.active = true;
+        g_startupScreenState.setupMode = true;
+        clearStartupClockCache();
 
-    g_lcd.fillScreen(LCD_BLACK);
+        setupSsid = normalizeSetupValue(setupSsid, "GeekMagic");
+        setupPassword = normalizeSetupValue(setupPassword, "see label");
+        currentIP = normalizeSetupValue(currentIP, "192.168.4.1");
 
-    int constexpr titleY = 10;
-    int constexpr fontSize = 2;
+        g_lcd.fillScreen(LCD_BOOT_BG);
+        g_lcd.fillRoundRect(16, 12, 208, 216, 8, LCD_BOOT_PANEL);
+        g_lcd.drawRoundRect(16, 12, 208, 216, 8, LCD_BOOT_PANEL_EDGE);
 
-    DisplayManager::drawTextWrapped(DISPLAY_PADDING, titleY, "GeekMagic Open Firmware", fontSize, LCD_WHITE, LCD_BLACK,
+        lcdDrawCentered("SETUP", 28, 3, LCD_BOOT_TERRACOTTA, LCD_BOOT_PANEL);
+        lcdDrawCentered("1 JOIN DEVICE WIFI", 66, 1, LCD_BOOT_TAUPE, LCD_BOOT_PANEL);
+        lcdDrawCenteredPill(setupSsid, 82, 2, LCD_BOOT_TEXT, LCD_BOOT_BG, LCD_BOOT_PANEL_EDGE);
+        lcdDrawCentered("PASS " + setupPassword, 126, 1, LCD_BOOT_SUBTEXT, LCD_BOOT_PANEL);
+        lcdDrawCentered("2 OPEN BROWSER", 150, 1, LCD_BOOT_TAUPE, LCD_BOOT_PANEL);
+        lcdDrawCenteredPill(currentIP, 166, 2, LCD_BOOT_TEXT, LCD_BOOT_BG, LCD_BOOT_PANEL_EDGE);
+        lcdDrawCentered("3 SAVE HOME WIFI", 198, 1, LCD_BOOT_TAUPE, LCD_BOOT_PANEL);
+        lcdDrawCenteredPill("AUTO REBOOT", 208, 1, LCD_BOOT_TEXT, LCD_BOOT_BG, LCD_BOOT_PANEL_EDGE);
+
+        yield();
+        lcdSetBacklightBrightness(configManager.getLCDBrightnessSafe());
+
+        Logger::info("Setup startup screen drawn", "DisplayManager");
+        return;
+    }
+
+    g_startupScreenState.active = true;
+    g_startupScreenState.setupMode = false;
+    clearStartupClockCache();
+
+    String title = configManager.getStartupTitle();
+    String subtitle = configManager.getStartupSubtitle();
+    if (title.length() == 0) {
+        title = "GeekMagic Control";
+    }
+    if (subtitle.length() == 0) {
+        subtitle = "SmallTV-Ultra";
+    }
+    if (currentIP.length() == 0) {
+        currentIP = "waiting for network";
+    }
+    pairingCode = normalizeSetupValue(pairingCode, "----");
+
+    const uint8_t titleFont = title.length() > 12 ? 2 : 3;
+    const String ipLine = "IP " + currentIP;
+    const String pairingLine = "PAIR " + pairingCode;
+    const uint8_t ipFont = 1;
+    const int16_t ipY = 202;
+
+    g_lcd.fillScreen(LCD_BOOT_BG);
+    g_lcd.fillRoundRect(18, 12, 204, 206, 8, LCD_BOOT_PANEL);
+    g_lcd.drawRoundRect(18, 12, 204, 206, 8, LCD_BOOT_PANEL_EDGE);
+
+    DisplayManager::drawTextWrapped(lcdCenteredX("GEEKMAGIC", 2), 34, "GEEKMAGIC", 2, LCD_BOOT_TERRACOTTA,
+                                    LCD_BOOT_PANEL, false);
+    DisplayManager::drawTextWrapped(lcdCenteredX(title, titleFont), 68, title, titleFont, LCD_BOOT_TEXT,
+                                    LCD_BOOT_PANEL, false);
+    DisplayManager::drawTextWrapped(lcdCenteredX(subtitle, 1), 102, subtitle, 1, LCD_BOOT_TAUPE, LCD_BOOT_PANEL,
                                     false);
-    DisplayManager::drawTextWrapped(DISPLAY_PADDING, titleY + THREE_LINES_SPACE, String(PROJECT_VER_STR), fontSize,
-                                    LCD_WHITE, LCD_BLACK, false);
-    DisplayManager::drawTextWrapped(DISPLAY_PADDING, (titleY + THREE_LINES_SPACE + TWO_LINES_SPACE), "IP: " + currentIP,
-                                    fontSize, LCD_WHITE, LCD_BLACK, false);
+    drawStartupClockArea(true);
+    DisplayManager::drawTextWrapped(lcdCenteredX(pairingLine, 1), 178, pairingLine, 1, LCD_BOOT_TEXT, LCD_BOOT_PANEL,
+                                    false);
 
-    const int16_t box = 40;
-    const int16_t gap = 20;
-    const int16_t boxY = titleY + (THREE_LINES_SPACE * 2) + ONE_LINE_SPACE;
+    g_lcd.fillRoundRect(30, 194, 180, 24, 8, LCD_BOOT_BG);
+    g_lcd.drawRoundRect(30, 194, 180, 24, 8, LCD_BOOT_PANEL_EDGE);
+    DisplayManager::drawTextWrapped(lcdCenteredX(ipLine, ipFont), ipY, ipLine, ipFont, LCD_BOOT_SUBTEXT, LCD_BOOT_BG,
+                                    false);
 
-    g_lcd.fillRect(DISPLAY_PADDING, boxY, box, box, LCD_RED);
-    g_lcd.fillRect((int16_t)(DISPLAY_PADDING + box + gap), boxY, box, box, LCD_GREEN);
-    g_lcd.fillRect((int16_t)(DISPLAY_PADDING + (box + gap) * 2), boxY, box, box, LCD_BLUE);
+    g_lcd.fillRoundRect(70, 220, 100, 8, 4, LCD_BOOT_PANEL);
+    g_lcd.fillRoundRect(70, 220, 42, 8, 4, LCD_BOOT_TERRACOTTA);
+    DisplayManager::drawTextWrapped(lcdCenteredX(String(PROJECT_VER_STR), 1), 226, String(PROJECT_VER_STR), 1,
+                                    LCD_BOOT_TAUPE, LCD_BOOT_BG, false);
 
     yield();
+    lcdSetBacklightBrightness(configManager.getLCDBrightnessSafe());
 
     Logger::info("Startup screen drawn", "DisplayManager");
 }
@@ -616,6 +892,10 @@ auto DisplayManager::drawStartup(String currentIP) -> void {
  */
 void DisplayManager::drawTextWrapped(int16_t xPos, int16_t yPos, const String& text, uint8_t textSize, uint16_t fgColor,
                                      uint16_t bgColor, bool clearBg) {
+    if (displayRecoveryModeEnabled()) {
+        return;
+    }
+
     lcdDrawTextWrapped(xPos, yPos, text, textSize, fgColor, bgColor, clearBg);
 }
 
@@ -631,6 +911,10 @@ void DisplayManager::drawTextWrapped(int16_t xPos, int16_t yPos, const String& t
  */
 void DisplayManager::drawLoadingBar(float progress, int yPos, int barWidth, int barHeight, uint16_t fgColor,
                                     uint16_t bgColor) {
+    if (displayRecoveryModeEnabled()) {
+        return;
+    }
+
     auto barXPos = (static_cast<int32_t>(LCD_W) - static_cast<int32_t>(barWidth)) / 2;
     auto barXPos16 = static_cast<int16_t>(barXPos);
     auto yPos16 = static_cast<int16_t>(yPos);
@@ -656,6 +940,38 @@ void DisplayManager::drawLoadingBar(float progress, int yPos, int barWidth, int 
  * @return true if played successfully, false on error
  */
 auto DisplayManager::playGifFullScreen(const String& path, uint32_t timeMs) -> bool {
+    if (displayRecoveryModeEnabled()) {
+        Logger::warn("GIF playback unavailable in headless recovery mode", "DisplayManager");
+        return false;
+    }
+
+    if (path.length() == 0 || path.length() >= GIF_PATH_BUF_SIZE) {
+        Logger::warn("Invalid GIF path for queued playback", "DisplayManager");
+        return false;
+    }
+
+    strncpy(g_pendingGifPath, path.c_str(), GIF_PATH_BUF_SIZE - 1);
+    g_pendingGifPath[GIF_PATH_BUF_SIZE - 1] = '\0';
+    g_pendingGifTimeMs = timeMs;
+    g_pendingGifDueMs = millis() + GIF_ACTION_DEFER_MS;
+    g_pendingGifAction = PendingGifAction::Start;
+    g_pendingGifX = 0;
+    g_pendingGifY = 0;
+
+    return true;
+}
+
+static auto stopGifNow() -> void {
+    if (g_gif != nullptr) {
+        g_gif->stop();
+    }
+
+    g_activeGifStopAtMs = 0;
+    g_lcd.fillScreen(LCD_BLACK);
+    yield();
+}
+
+static auto startGifNow(const char* path, uint32_t timeMs) -> bool {
     if (g_gif == nullptr) {
         g_gif = new Gif();
         if (g_gif == nullptr) {
@@ -670,32 +986,67 @@ auto DisplayManager::playGifFullScreen(const String& path, uint32_t timeMs) -> b
         return false;
     }
 
-    DisplayManager::clearScreen();
+    g_lcd.fillScreen(LCD_BLACK);
+    yield();
 
     g_gif->setLoopEnabled(timeMs == 0);
 
-    const bool started = g_gif->playOne(path);
+    const bool started = g_gif->playOne(String(path));
     if (!started) {
         return false;
     }
 
     if (timeMs == 0) {
+        g_activeGifStopAtMs = 0;
         return true;
     }
-
-    const uint32_t startMs = millis();
-    const uint32_t endMs = startMs + timeMs;
-
-    while (g_gif->isPlaying() && static_cast<int32_t>(millis() - endMs) < 0) {
-        g_gif->update();
-        yield();
-    }
-
-    if (g_gif->isPlaying()) {
-        g_gif->stop();
-    }
+    g_activeGifStopAtMs = millis() + timeMs;
 
     return true;
+}
+
+auto DisplayManager::drawGifStill(const String& path, int16_t x, int16_t y) -> bool {
+    if (displayRecoveryModeEnabled()) {
+        Logger::warn("Still GIF rendering unavailable in headless recovery mode", "DisplayManager");
+        return false;
+    }
+
+    if (path.length() == 0 || path.length() >= GIF_PATH_BUF_SIZE) {
+        Logger::warn("Invalid GIF path for queued still render", "DisplayManager");
+        return false;
+    }
+
+    strncpy(g_pendingGifPath, path.c_str(), GIF_PATH_BUF_SIZE - 1);
+    g_pendingGifPath[GIF_PATH_BUF_SIZE - 1] = '\0';
+    g_pendingGifTimeMs = 0;
+    g_pendingGifDueMs = millis() + GIF_ACTION_DEFER_MS;
+    g_pendingGifAction = PendingGifAction::ShowStill;
+    g_pendingGifX = x;
+    g_pendingGifY = y;
+
+    return true;
+}
+
+static auto drawGifStillNow(const char* path, int16_t x, int16_t y) -> bool {
+    if (g_gif == nullptr) {
+        g_gif = new Gif();
+        if (g_gif == nullptr) {
+            Logger::error("Failed to allocate GIF decoder", "DisplayManager");
+            return false;
+        }
+    }
+
+    g_gif->stop();
+    g_activeGifStopAtMs = 0;
+
+    if (!g_gif->begin()) {
+        return false;
+    }
+
+    g_lcd.fillScreen(LCD_BLACK);
+    yield();
+
+    return g_gif->drawStill(String(path), x, y);
 }
 
 /**
@@ -704,11 +1055,14 @@ auto DisplayManager::playGifFullScreen(const String& path, uint32_t timeMs) -> b
  * @return true
  */
 auto DisplayManager::stopGif() -> bool {
-    if (g_gif != nullptr) {
-        g_gif->stop();
+    if (displayRecoveryModeEnabled()) {
+        return true;
     }
 
-    DisplayManager::clearScreen();
+    g_pendingGifAction = PendingGifAction::Stop;
+    g_pendingGifDueMs = millis() + GIF_ACTION_DEFER_MS;
+    g_pendingGifTimeMs = 0;
+    g_pendingGifPath[0] = '\0';
 
     return true;
 }
@@ -718,9 +1072,44 @@ auto DisplayManager::stopGif() -> bool {
  * @return void
  */
 auto DisplayManager::update() -> void {
+    if (displayRecoveryModeEnabled()) {
+        return;
+    }
+
+    if (g_pendingGifAction != PendingGifAction::None &&
+        static_cast<int32_t>(millis() - g_pendingGifDueMs) >= 0) {
+        const PendingGifAction action = g_pendingGifAction;
+        g_pendingGifAction = PendingGifAction::None;
+
+        if (action == PendingGifAction::Stop) {
+            stopGifNow();
+            return;
+        }
+
+        if (action == PendingGifAction::Start) {
+            startGifNow(g_pendingGifPath, g_pendingGifTimeMs);
+            return;
+        }
+
+        if (action == PendingGifAction::ShowStill) {
+            drawGifStillNow(g_pendingGifPath, g_pendingGifX, g_pendingGifY);
+            return;
+        }
+    }
+
+    if (g_activeGifStopAtMs != 0 && static_cast<int32_t>(millis() - g_activeGifStopAtMs) >= 0) {
+        stopGifNow();
+        return;
+    }
+
     if (g_gif != nullptr) {
         g_gif->update();
+        if (g_gif->isPlaying()) {
+            return;
+        }
     }
+
+    drawStartupClockArea(false);
 }
 
 /**
@@ -728,4 +1117,17 @@ auto DisplayManager::update() -> void {
  *
  * @return void
  */
-auto DisplayManager::clearScreen() -> void { g_lcd.fillScreen(LCD_BLACK); }
+auto DisplayManager::clearScreen() -> void {
+    if (displayRecoveryModeEnabled()) {
+        return;
+    }
+
+    DisplayManager::suspendStartupScreen();
+    g_lcd.fillScreen(LCD_BLACK);
+}
+
+auto DisplayManager::suspendStartupScreen() -> void {
+    g_startupScreenState.active = false;
+    g_startupScreenState.setupMode = false;
+    clearStartupClockCache();
+}

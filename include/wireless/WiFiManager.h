@@ -32,17 +32,23 @@ class WiFiManager {
     bool startAccessPointMode();
     bool isApMode() const;
     IPAddress getIP() const;
+    String getApSsid() const;
+    String getApPassword() const;
     static void scanNetworks(JsonArray& out);
     bool connectToNetwork(const char* ssid, const char* pass, uint32_t timeoutMs = 10000);
     static bool isConnected();
     static String getConnectedSSID();
+    String getPairingCode() const;
+    String rotatePairingCode();
 
    private:
+    static String generatePairingCode();
     const char* _staSsid;
     const char* _staPass;
     const char* _apSsid;
     const char* _apPass;
     bool _apMode = false;
+    String _pairingCode;
 };
 
 #endif  // WIFI_MANAGER_H

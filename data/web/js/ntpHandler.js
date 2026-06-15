@@ -3,8 +3,10 @@ function ntpHandler() {
     loading: false,
     lastStatus: "",
     lastSyncTime: 0,
+    currentTime: 0,
     lastOk: false,
     ntpServer: "",
+    timezoneOffsetMinutes: 540,
 
     fetchStatus() {
       apiFetch("/api/v1/ntp/status")
@@ -12,7 +14,9 @@ function ntpHandler() {
         .then((data) => {
           this.lastStatus = data.lastStatus || "";
           this.lastSyncTime = data.lastSyncTime || 0;
+          this.currentTime = data.currentTime || 0;
           this.lastOk = data.lastOk || false;
+          this.timezoneOffsetMinutes = data.timezone_offset_minutes ?? this.timezoneOffsetMinutes;
         })
         .catch((err) => {
           this.lastStatus = "error fetching status";
@@ -43,6 +47,8 @@ function ntpHandler() {
         .then((r) => r.json())
         .then((data) => {
           this.ntpServer = data.ntp_server || "";
+          this.timezoneOffsetMinutes =
+            data.timezone_offset_minutes ?? this.timezoneOffsetMinutes;
         })
         .catch((err) => {
           console.error("failed to fetch ntp config", err);
@@ -50,7 +56,10 @@ function ntpHandler() {
     },
 
     saveConfig() {
-      const payload = { ntp_server: this.ntpServer };
+      const payload = {
+        ntp_server: this.ntpServer,
+        timezone_offset_minutes: Number(this.timezoneOffsetMinutes ?? 540),
+      };
       apiFetch("/api/v1/ntp/config", {
         method: "POST",
         headers: { "Content-Type": "application/json" },

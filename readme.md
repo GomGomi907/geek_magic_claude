@@ -256,6 +256,44 @@ This is the "real" firmware I want to improve, with clean and reliable code
 | Graphics display  | Arduino_GFX Library                                                      | ST7789 display management (SPI, RGB565) |
 | Web UI (frontend) | [Pico.css](https://picocss.com/docs), [Alpine.js](https://alpinejs.dev/) | Minimalist web user interface           |
 
+### Device management features
+
+- Web UI pages for Wi-Fi setup, screen rotation, screen brightness, OTA update, and Claude usage status
+- Authenticated REST endpoints for `/api/v1/wifi/forget`, `/api/v1/display/brightness`, `/api/v1/pairing/token`, `/api/v1/claude/usage`, and `/api/v1/claude/usage/layout`
+- On-screen pairing code flow so a desktop helper can obtain the device token without manually copying secrets
+- Windows tray companion in `tools/claude-usage-desktop` that captures a Claude login, pushes usage immediately, and can keep the device synced in the background
+
+### Claude usage companion
+
+The supported desktop workflow is the Windows tray helper in
+`tools/claude-usage-desktop`.
+
+1. Pair the helper with the device using the startup screen code.
+2. Press `로그인 캡처` in the helper and sign in to `claude.ai`.
+3. Press `Push Now` or enable background sync.
+
+The older Chrome extension prototype in `tools/claude-usage-extension` is kept
+for reference only and is not required for the current flow.
+
+### First-time WiFi provisioning
+
+In the normal first-boot flow, `wifi_ssid` and `wifi_password` are left empty.
+The device then starts in AP setup mode with:
+
+- SSID: `GeekMagic`
+- Password: `$str0ngPa$$w0rd`
+- Setup URL: `http://192.168.4.1`
+
+From a phone or laptop:
+
+1. Join the device AP.
+2. Open `http://192.168.4.1`.
+3. Open the WiFi page and save your home WiFi credentials.
+4. The device reboots automatically.
+5. After reboot it joins your WiFi and shows the normal startup screen with its network IP and pairing code.
+
+While the device is in AP setup mode, `/api/v1/wifi/scan`, `/api/v1/wifi/status`, and `/api/v1/wifi/connect` accept requests without a bearer token so the first-time setup page works before authentication is configured in the browser.
+
 ## Installation Guide
 
 To use the open-source firmware on your compatible GeekMagic device, follow these steps:
@@ -272,17 +310,24 @@ git clone https://github.com/Times-Z/GeekMagic-Open-Firmware.git
 cp data/config-{hellocubic|smalltv}.example data/config.json
 ```
 
-You can edit this JSON file to configure your firmware, for example by modifying `wifi_ssid` and `wifi_password` so that your device connects to your network
+You can edit this JSON file to configure your firmware. In the typical first-boot flow, leave `wifi_ssid` and `wifi_password` empty and provision WiFi from the device AP after flashing.
 
-Note: The Wi-Fi credentials and API token in config.json are migrated to EEPROM "secure storage" on first boot. After that, these credentials are erased from config.json
+Note: The Wi-Fi credentials and API token in config.json are migrated to EEPROM "secure storage" on first boot. After that, these credentials are erased from config.json. If `api_token` is left blank, the device generates one automatically on first boot so pairing can still work.
+
+Important: normal `upload` / `uploadfs` writes do not clear EEPROM secure storage. If a device still reconnects to an old Wi-Fi after you flashed a blank `config.json`, run a full erase first and then flash again.
 
 **Configuration options:**
 
 - `wifi_ssid`: Your WiFi network name
 - `wifi_password`: Your WiFi password
-- `api_token`: Bearer token for API authentication
+- `api_token`: Bearer token for API authentication. Leave it blank to auto-generate a device token on first boot.
 - `lcd_rotation`: Display rotation setting
+- `lcd_brightness`: Backlight brightness percentage (5-100)
+- `claude_usage_layout`: Claude usage screen layout (currently fixed to `B`)
 - `ntp_server`: NTP server for time synchronization
+- `timezone_offset_minutes`: Local clock offset from UTC in minutes. Default is `540` for UTC+09:00.
+
+The device home screen shows a clock with seconds and keeps it synced from the configured NTP server on a regular interval.
 
 Security of stored secrets:
 
@@ -366,6 +411,19 @@ http://192.168.4.1/legacyupdate
 From there, select and flash the filesystem using the `littlefs.bin` file
 
 Once the device reboots, the setup is complete!
+
+### First boot after flashing
+
+After the filesystem is flashed, the device can start in AP setup mode if no
+WiFi credentials are stored yet.
+
+1. Join the device AP:
+   - SSID: `GeekMagic`
+   - Password: `$str0ngPa$$w0rd`
+2. Browse to `http://192.168.4.1`.
+3. Open the WiFi page and save your home WiFi credentials.
+4. The device reboots and attempts to join the saved WiFi.
+5. When the connection succeeds, the normal startup screen is shown with the current IP and pairing code.
 
 ## License
 

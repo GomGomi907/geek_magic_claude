@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Claude Usage</title>
+    <link rel="stylesheet" href="./css/pico.min.css" />
+    <link rel="stylesheet" href="./css/style.css" />
+    <script src="./js/alpinejs.min.js" defer></script>
+    <script src="./js/utils.js"></script>
+    <script src="./js/themeSwitcher.js"></script>
+    <script src="./js/claudeUsageHandler.js"></script>
+    <script src="./js/main.js"></script>
+  </head>
+  <body>
+    <main class="container">
+      <header id="header-placeholder"></header>
+
+      <a href="./index.html" class="wifi-back-link">Back to Home</a>
+
+      <section x-data="claudeUsageHandler()" x-init="init()">
+        <h2>Claude Usage</h2>
+
+        <p x-text="status"></p>
+
+        <article>
+          <h3>Display Layout</h3>
+          <label for="claude-display-layout">Layout</label>
+          <select
+            id="claude-display-layout"
+            x-model="displayLayout"
+            x-bind:disabled="layoutLoading"
+            @change="saveLayout()"
+          >
+            <template x-for="option in layoutOptions" :key="option">
+              <option x-bind:value="option" x-text="layoutLabel(option)"></option>
+            </template>
+          </select>
+          <small x-text="layoutStatus"></small>
+        </article>
+
+        <template x-if="usage">
+          <div>
+            <p>
+              <strong>Last push:</strong>
+              <span x-text="ageText()"></span>
+            </p>
+            <p>
+              <strong>Source:</strong>
+              <span x-text="usage.source || 'unknown'"></span>
+            </p>
+            <p>
+              <strong>Organization:</strong>
+              <span x-text="usage.org_uuid || 'unknown'"></span>
+            </p>
+            <p>
+              <strong>Display layout:</strong>
+              <span x-text="usage.display_layout || displayLayout"></span>
+            </p>
+
+            <table>
+              <thead>
+                <tr>
+                  <th>Window</th>
+                  <th>Use</th>
+                  <th>Reset</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>5 hour</td>
+                  <td x-text="limitText(usage.five_hour)"></td>
+                  <td x-text="resetText(usage.five_hour)"></td>
+                </tr>
+                <tr>
+                  <td>7 day</td>
+                  <td x-text="limitText(usage.seven_day)"></td>
+                  <td x-text="resetText(usage.seven_day)"></td>
+                </tr>
+                <tr>
+                  <td>7 day Opus</td>
+                  <td x-text="limitText(usage.seven_day_opus)"></td>
+                  <td x-text="resetText(usage.seven_day_opus)"></td>
+                </tr>
+                <tr>
+                  <td>7 day Sonnet</td>
+                  <td x-text="limitText(usage.seven_day_sonnet)"></td>
+                  <td x-text="resetText(usage.seven_day_sonnet)"></td>
+                </tr>
+              </tbody>
+            </table>
+
+            <p>
+              <strong>Extra usage:</strong>
+              <span x-text="extraText()"></span>
+            </p>
+          </div>
+        </template>
+
+        <div>
+          <button
+            type="button"
+            class="primary"
+            x-bind:disabled="loading"
+            @click="fetchStatus()"
+          >
+            Refresh
+          </button>
+          <button
+            type="button"
+            class="secondary"
+            x-bind:disabled="loading"
+            @click="clearUsage()"
+          >
+            Clear Display
+          </button>
+        </div>
+
+        <hr />
+
+        <h3>First-time setup</h3>
+        <ol>
+          <li>Install the GeekMagic Claude Usage helper on this computer.</li>
+          <li>Enter this device URL in the helper and pair with the on-screen code.</li>
+          <li>Press <strong>로그인 캡처</strong> and sign in to <code>claude.ai</code>.</li>
+          <li>Press <strong>Push Now</strong> or start background sync.</li>
+        </ol>
+
+        <p>
+          Device URL:
+          <code x-text="window.location.origin"></code>
+        </p>
+
+        <p>
+          The Windows helper captures a Claude login in an isolated browser
+          profile and pushes usage directly to
+          <code>/api/v1/claude/usage</code>. No Chrome extension, Vercel proxy,
+          or Admin API key is required.
+        </p>
+      </section>
+
+      <footer id="footer-placeholder"></footer>
+    </main>
+  </body>
+</html>

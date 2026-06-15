@@ -31,6 +31,11 @@
           <span x-text="humanTime(lastSyncTime)"></span>
         </p>
 
+        <p>
+          <strong>Device clock:</strong>
+          <span x-text="humanTime(currentTime)"></span>
+        </p>
+
         <div>
           <button
             type="button"
@@ -55,6 +60,13 @@
             type="text"
             x-model="ntpServer"
             placeholder="pool.ntp.org"
+          />
+          <label for="timezone-offset">Timezone Offset (minutes)</label>
+          <input
+            id="timezone-offset"
+            type="number"
+            x-model.number="timezoneOffsetMinutes"
+            placeholder="540"
           />
           <div style="margin-top: 0.5em">
             <button type="button" class="primary" @click="saveConfig()">

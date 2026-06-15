@@ -40,7 +40,16 @@ idf.py*
 !backup/**/*.bin
 
 .pio/
+.platformio-core/
 include/project_version.h
 .vscode/c_cpp_properties.json
 .vscode/launch.json
 config.json
+data/config.json
+dist/
+.appdata/
+.dotnet-home/
+.dotnet-sdk/
+.nuget/
+tools/claude-usage-desktop/tray-exe/bin/
+tools/claude-usage-desktop/tray-exe/obj/

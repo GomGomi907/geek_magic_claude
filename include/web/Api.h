@@ -37,6 +37,8 @@ void handleStopGif(Webserver* webserver);
 
 void handleWifiScan(Webserver* webserver);
 void handleWifiConnect(Webserver* webserver);
+void handleWifiForget(Webserver* webserver);
+void handleFactoryReset(Webserver* webserver);
 void handleWifiStatus(Webserver* webserver);
 
 void handleNtpSync(Webserver* webserver);
@@ -45,9 +47,18 @@ void handleNtpConfigGet(Webserver* webserver);
 void handleNtpConfigSet(Webserver* webserver);
 void handleDisplayRotationGet(Webserver* webserver);
 void handleDisplayRotationSet(Webserver* webserver);
+void handleDisplayBrightnessGet(Webserver* webserver);
+void handleDisplayBrightnessSet(Webserver* webserver);
+
+void handleClaudeUsageGet(Webserver* webserver);
+void handleClaudeUsagePost(Webserver* webserver);
+void handleClaudeUsageClear(Webserver* webserver);
+void handleClaudeUsageLayoutGet(Webserver* webserver);
+void handleClaudeUsageLayoutSet(Webserver* webserver);
 
 void handleTokenCheck(Webserver* webserver);
 void handleTokenSave(Webserver* webserver);
+void handlePairingTokenPost(Webserver* webserver);
 
 void handleLogsGet(Webserver* webserver);
 void handleLogsDownload(Webserver* webserver);

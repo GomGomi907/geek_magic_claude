@@ -37,6 +37,9 @@ static constexpr int MAX_CONNECTION_ATTEMPTS = 20;
  * @brief Delay in milliseconds between wifi connection attempts
  */
 static constexpr uint32_t CONNECTION_DELAY_MS = 500;
+static constexpr char PAIRING_ALPHABET[] = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+static constexpr size_t PAIRING_SEGMENT_LEN = 4;
+static constexpr size_t PAIRING_SEGMENTS = 2;
 
 /**
  * @brief WifiManager constructor
@@ -53,6 +56,8 @@ auto WiFiManager::begin() -> void {
     if (!startStationMode()) {
         startAccessPointMode();
     }
+
+    rotatePairingCode();
 
     Logger::info("Wifi active", "WiFiManager");
     Logger::info(String("Mode : " + String(_apMode ? "AP" : "STA")).c_str(), "WiFiManager");
@@ -172,3 +177,37 @@ auto WiFiManager::startAccessPointMode() -> bool {
 auto WiFiManager::isApMode() const -> bool { return _apMode; }
 
 auto WiFiManager::getIP() const -> IPAddress { return _apMode ? WiFi.softAPIP() : WiFi.localIP(); }
+
+auto WiFiManager::getApSsid() const -> String { return _apSsid == nullptr ? "" : String(_apSsid); }
+
+auto WiFiManager::getApPassword() const -> String { return _apPass == nullptr ? "" : String(_apPass); }
+
+auto WiFiManager::getPairingCode() const -> String { return _pairingCode; }
+
+auto WiFiManager::rotatePairingCode() -> String {
+    _pairingCode = generatePairingCode();
+    Logger::info(String("Pairing code refreshed: " + _pairingCode).c_str(), "WiFiManager");
+    return _pairingCode;
+}
+
+auto WiFiManager::generatePairingCode() -> String {
+    const uint32_t seed = micros() ^ millis() ^ ESP.getChipId() ^ (ESP.getFreeHeap() << 1);
+    randomSeed(seed);
+
+    String code;
+    code.reserve((PAIRING_SEGMENT_LEN * PAIRING_SEGMENTS) + (PAIRING_SEGMENTS - 1));
+
+    constexpr size_t alphabetLength = sizeof(PAIRING_ALPHABET) - 1;
+
+    for (size_t segment = 0; segment < PAIRING_SEGMENTS; ++segment) {
+        if (segment > 0) {
+            code += '-';
+        }
+
+        for (size_t index = 0; index < PAIRING_SEGMENT_LEN; ++index) {
+            code += PAIRING_ALPHABET[random(alphabetLength)];
+        }
+    }
+
+    return code;
+}

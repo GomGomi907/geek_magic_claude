@@ -73,7 +73,7 @@ NTPClient::NTPClient() = default;
 
 /**
  * @brief Initialize the NTP client
- * @param syncIntervalSeconds Sync interval in seconds (default: 6 hours)
+ * @param syncIntervalSeconds Sync interval in seconds (default: 24 hours)
  * @param maxRetries Maximum number of retries on failure (default: 3)
  *
  * @return void
@@ -135,6 +135,7 @@ void NTPClient::performSync() {
 
     int attempt = 0;
     time_t now = 0;
+    const long timezoneOffsetSeconds = static_cast<long>(configManager.getTimezoneOffsetMinutes()) * 60L;
 
     while (attempt < _maxRetries) {
         attempt++;
@@ -143,9 +144,9 @@ void NTPClient::performSync() {
         const char* server2 = (srv != nullptr && srv[0] != '\0') ? DEFAULT_NTP_SERVER1 : nullptr;
 
         if (server2 != nullptr) {
-            configTime(0, 0, server1, server2);
+            configTime(timezoneOffsetSeconds, 0, server1, server2);
         } else {
-            configTime(0, 0, server1);
+            configTime(timezoneOffsetSeconds, 0, server1);
         }
 
         unsigned long start = millis();

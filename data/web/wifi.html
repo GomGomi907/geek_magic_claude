@@ -21,8 +21,13 @@
 
       <a href="./index.html" class="wifi-back-link">← Back to Home</a>
 
-      <section x-data="wifiHandler()" class="wifi-section">
+      <section x-data="wifiHandler()" x-init="init()" class="wifi-section">
         <h2>WiFi Configuration</h2>
+        <p x-show="setupMode">
+          First-time setup: while the device is in AP mode, you can save WiFi
+          credentials here without entering an API token. The device will reboot
+          and try to join your WiFi automatically.
+        </p>
 
         <div class="wifi-connect">
           <h3>Connect</h3>
@@ -85,7 +90,7 @@
             </div>
             <div class="action-row">
               <button type="submit" x-bind:disabled="connecting">
-                Save & Connect
+                Save WiFi
               </button>
               <button type="button" @click="forget()">Forget</button>
             </div>

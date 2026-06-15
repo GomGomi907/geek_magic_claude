@@ -22,9 +22,12 @@
 #include <ArduinoJson.h>
 #include <Updater.h>
 
+#include <cctype>
+
 #include "web/Webserver.h"
 #include "web/Api.h"
 #include "display/DisplayManager.h"
+#include "claude/ClaudeUsage.h"
 
 #include "config/ConfigManager.h"
 #include "wireless/WiFiManager.h"
@@ -54,6 +57,11 @@ void handleDeleteGif(Webserver* webserver);
 static constexpr int WIFI_CONNECT_TIMEOUT_MS = 15000;
 static constexpr size_t NTP_CONFIG_DOC_SIZE = 512;
 static constexpr int BEARER_LEN = 7;
+static constexpr size_t CLAUDE_API_JSON_BUF_SIZE = 1024;
+static constexpr size_t CLAUDE_API_ERROR_BUF_SIZE = 128;
+static constexpr size_t CLAUDE_USAGE_BODY_MAX_BYTES = 1024;
+static char g_claudeApiJsonBuffer[CLAUDE_API_JSON_BUF_SIZE] = {0};
+static char g_claudeApiErrorBuffer[CLAUDE_API_ERROR_BUF_SIZE] = {0};
 
 /**
  * @brief Register API endpoints for the webserver
@@ -64,17 +72,25 @@ static constexpr int BEARER_LEN = 7;
 void registerApiEndpoints(Webserver* webserver) {
     Logger::info("Registering API endpoints", "API");
 
-    // @openapi {get} /wifi/scan version=v1 group=WiFi summary="Scan available WiFi networks" requiresAuth=true
+    // @openapi {get} /wifi/scan version=v1 group=WiFi summary="Scan available WiFi networks" requiresAuth=conditional
     // responses=200:application/json,401:application/json
     webserver->raw().on("/api/v1/wifi/scan", HTTP_GET, [webserver]() { handleWifiScan(webserver); });
 
-    // @openapi {post} /wifi/connect version=v1 group=WiFi summary="Connect to a WiFi network" requiresAuth=true
+    // @openapi {post} /wifi/connect version=v1 group=WiFi summary="Save WiFi credentials" requiresAuth=conditional
     // requestBody=application/json requestBodySchema=ssid:string,password:string
     // example={"ssid":"MyNetwork","password":"password123"}
     // responses=200:application/json,400:application/json,401:application/json
     webserver->raw().on("/api/v1/wifi/connect", HTTP_POST, [webserver]() { handleWifiConnect(webserver); });
 
-    // @openapi {get} /wifi/status version=v1 group=WiFi summary="Get WiFi connection status" requiresAuth=true
+    // @openapi {post} /wifi/forget version=v1 group=WiFi summary="Clear saved WiFi credentials and reboot" requiresAuth=true
+    // responses=200:application/json,401:application/json,500:application/json
+    webserver->raw().on("/api/v1/wifi/forget", HTTP_POST, [webserver]() { handleWifiForget(webserver); });
+
+    // @openapi {post} /factory/reset version=v1 group=System summary="Reset WiFi and token for first-run setup and reboot"
+    // requiresAuth=true responses=200:application/json,401:application/json,500:application/json
+    webserver->raw().on("/api/v1/factory/reset", HTTP_POST, [webserver]() { handleFactoryReset(webserver); });
+
+    // @openapi {get} /wifi/status version=v1 group=WiFi summary="Get WiFi connection status" requiresAuth=conditional
     // responses=200:application/json,401:application/json
     webserver->raw().on("/api/v1/wifi/status", HTTP_GET, [webserver]() { handleWifiStatus(webserver); });
 
@@ -91,7 +107,8 @@ void registerApiEndpoints(Webserver* webserver) {
     webserver->raw().on("/api/v1/ntp/config", HTTP_GET, [webserver]() { handleNtpConfigGet(webserver); });
 
     // @openapi {post} /ntp/config version=v1 group=NTP summary="Set NTP configuration" requiresAuth=true
-    // requestBody=application/json requestBodySchema=ntp_server:string example={"ntp_server":"pool.ntp.org"}
+    // requestBody=application/json requestBodySchema=ntp_server:string,timezone_offset_minutes:integer
+    // example={"ntp_server":"pool.ntp.org","timezone_offset_minutes":540}
     // responses=200:application/json,400:application/json,401:application/json
     webserver->raw().on("/api/v1/ntp/config", HTTP_POST, [webserver]() { handleNtpConfigSet(webserver); });
 
@@ -103,6 +120,40 @@ void registerApiEndpoints(Webserver* webserver) {
     // requestBody=application/json requestBodySchema=rotation:integer example={"rotation":4}
     // responses=200:application/json,400:application/json,401:application/json
     webserver->raw().on("/api/v1/display/rotation", HTTP_POST, [webserver]() { handleDisplayRotationSet(webserver); });
+
+    // @openapi {get} /display/brightness version=v1 group=Display summary="Get display brightness" requiresAuth=true
+    // responses=200:application/json,401:application/json
+    webserver->raw().on("/api/v1/display/brightness", HTTP_GET,
+                        [webserver]() { handleDisplayBrightnessGet(webserver); });
+
+    // @openapi {post} /display/brightness version=v1 group=Display summary="Set display brightness" requiresAuth=true
+    // requestBody=application/json requestBodySchema=brightness:integer example={"brightness":75}
+    // responses=200:application/json,400:application/json,401:application/json
+    webserver->raw().on("/api/v1/display/brightness", HTTP_POST,
+                        [webserver]() { handleDisplayBrightnessSet(webserver); });
+
+    // @openapi {get} /claude/usage version=v1 group=Claude summary="Get latest pushed Claude usage snapshot"
+    // requiresAuth=true responses=200:application/json,401:application/json
+    webserver->raw().on("/api/v1/claude/usage", HTTP_GET, [webserver]() { handleClaudeUsageGet(webserver); });
+
+    // @openapi {post} /claude/usage version=v1 group=Claude summary="Push a Claude usage snapshot"
+    // requestBody=application/json responses=200:application/json,400:application/json,401:application/json
+    webserver->raw().on("/api/v1/claude/usage", HTTP_POST, [webserver]() { handleClaudeUsagePost(webserver); });
+
+    // @openapi {delete} /claude/usage version=v1 group=Claude summary="Clear the Claude usage display"
+    // responses=200:application/json,401:application/json
+    webserver->raw().on("/api/v1/claude/usage", HTTP_DELETE, [webserver]() { handleClaudeUsageClear(webserver); });
+
+    // @openapi {get} /claude/usage/layout version=v1 group=Claude summary="Get Claude usage display layout"
+    // requiresAuth=true responses=200:application/json,401:application/json
+    webserver->raw().on("/api/v1/claude/usage/layout", HTTP_GET,
+                        [webserver]() { handleClaudeUsageLayoutGet(webserver); });
+
+    // @openapi {post} /claude/usage/layout version=v1 group=Claude summary="Set Claude usage display layout"
+    // requestBody=application/json requestBodySchema=layout:string example={"layout":"A"}
+    // responses=200:application/json,400:application/json,401:application/json
+    webserver->raw().on("/api/v1/claude/usage/layout", HTTP_POST,
+                        [webserver]() { handleClaudeUsageLayoutSet(webserver); });
 
     // @openapi {post} /reboot version=v1 group=System summary="Reboot the device" requiresAuth=true
     // responses=200:application/json,401:application/json
@@ -161,6 +212,11 @@ void registerApiEndpoints(Webserver* webserver) {
     // responses=200:application/json,401:application/json,400:application/json
     webserver->raw().on("/api/v1/token/save", HTTP_POST, [webserver]() { handleTokenSave(webserver); });
 
+    // @openapi {post} /pairing/token version=v1 group=Authentication summary="Pair a desktop app using the on-screen pairing code"
+    // requestBody=application/json requestBodySchema=code:string example={"code":"ABCD-2345"}
+    // responses=200:application/json,400:application/json,403:application/json,500:application/json
+    webserver->raw().on("/api/v1/pairing/token", HTTP_POST, [webserver]() { handlePairingTokenPost(webserver); });
+
     // @openapi {get} /logs version=v1 group=System summary="Get recent logs" requiresAuth=true
     // responses=200:application/json,401:application/json
     webserver->raw().on("/api/v1/logs", HTTP_GET, [webserver]() { handleLogsGet(webserver); });
@@ -191,7 +247,121 @@ void setCorsHeaders(Webserver* webserver) {
     webserver->raw().sendHeader("Access-Control-Allow-Origin", "*");
     webserver->raw().sendHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
     webserver->raw().sendHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+    webserver->raw().sendHeader("Access-Control-Allow-Private-Network", "true");
     webserver->raw().sendHeader("Access-Control-Max-Age", "3600");
+}
+
+static auto appendJsonEscaped(char* dest, size_t destSize, size_t& offset, const char* text) -> bool {
+    if (dest == nullptr || destSize == 0) {
+        return false;
+    }
+
+    if (offset + 1 >= destSize) {
+        return false;
+    }
+
+    dest[offset++] = '"';
+    const char* value = text == nullptr ? "" : text;
+    for (size_t i = 0; value[i] != '\0'; ++i) {
+        const unsigned char ch = static_cast<unsigned char>(value[i]);
+        if (ch == '"' || ch == '\\') {
+            if (offset + 2 >= destSize) {
+                return false;
+            }
+            dest[offset++] = '\\';
+            dest[offset++] = static_cast<char>(ch);
+            continue;
+        }
+
+        if (ch < 0x20U) {
+            if (offset + 6 >= destSize) {
+                return false;
+            }
+            const int written = snprintf(dest + offset, destSize - offset, "\\u%04x", static_cast<unsigned int>(ch));
+            if (written != 6) {
+                return false;
+            }
+            offset += 6;
+            continue;
+        }
+
+        if (offset + 1 >= destSize) {
+            return false;
+        }
+
+        dest[offset++] = static_cast<char>(ch);
+    }
+
+    if (offset + 1 >= destSize) {
+        return false;
+    }
+
+    dest[offset++] = '"';
+    dest[offset] = '\0';
+    return true;
+}
+
+static void sendJsonBuffer(Webserver* webserver, int code, const char* json, size_t jsonLength) {
+    setCorsHeaders(webserver);
+    webserver->raw().send(code, "application/json", json, jsonLength);
+}
+
+static void sendJsonStatusMessage(Webserver* webserver, int code, const char* status, const char* message) {
+    int written = snprintf(g_claudeApiJsonBuffer, sizeof(g_claudeApiJsonBuffer), "{\"status\":");
+    if (written < 0) {
+        return;
+    }
+
+    size_t offset = static_cast<size_t>(written);
+    if (!appendJsonEscaped(g_claudeApiJsonBuffer, sizeof(g_claudeApiJsonBuffer), offset, status)) {
+        return;
+    }
+
+    written = snprintf(g_claudeApiJsonBuffer + offset, sizeof(g_claudeApiJsonBuffer) - offset, ",\"message\":");
+    if (written < 0 || static_cast<size_t>(written) >= (sizeof(g_claudeApiJsonBuffer) - offset)) {
+        return;
+    }
+    offset += static_cast<size_t>(written);
+
+    if (!appendJsonEscaped(g_claudeApiJsonBuffer, sizeof(g_claudeApiJsonBuffer), offset, message) ||
+        (offset + 1) >= sizeof(g_claudeApiJsonBuffer)) {
+        return;
+    }
+
+    g_claudeApiJsonBuffer[offset++] = '}';
+    g_claudeApiJsonBuffer[offset] = '\0';
+    sendJsonBuffer(webserver, code, g_claudeApiJsonBuffer, offset);
+}
+
+static auto parseClaudeUsageLayout(const char* json) -> char {
+    if (json == nullptr) {
+        return '\0';
+    }
+
+    const char* layoutKey = strstr(json, "\"layout\"");
+    if (layoutKey == nullptr) {
+        return '\0';
+    }
+
+    const char* cursor = strchr(layoutKey, ':');
+    if (cursor == nullptr) {
+        return '\0';
+    }
+
+    ++cursor;
+    while (*cursor != '\0' && isspace(static_cast<unsigned char>(*cursor)) != 0) {
+        ++cursor;
+    }
+
+    if (*cursor == '"') {
+        ++cursor;
+    }
+
+    if (*cursor == '\0') {
+        return '\0';
+    }
+
+    return static_cast<char>(toupper(static_cast<unsigned char>(*cursor)));
 }
 
 /**
@@ -205,20 +375,23 @@ static auto validateBearerToken(Webserver* webserver) -> bool {
         return false;
     }
 
-    String authHeader = webserver->raw().header("Authorization");
+    const String& authHeader = webserver->raw().header("Authorization");
 
     if (!authHeader.startsWith("Bearer ")) {
         return false;
     }
 
-    String providedToken = authHeader.substring(BEARER_LEN);
-    String storedToken = configManager.getApiToken();
-
-    if (storedToken.length() == 0) {
+    const char* storedToken = configManager.getApiToken();
+    if (storedToken == nullptr || storedToken[0] == '\0') {
         return false;
     }
 
-    return providedToken.equals(storedToken);
+    const size_t storedTokenLength = strlen(storedToken);
+    if (authHeader.length() != static_cast<unsigned int>(BEARER_LEN + storedTokenLength)) {
+        return false;
+    }
+
+    return memcmp(authHeader.c_str() + BEARER_LEN, storedToken, storedTokenLength) == 0;
 }
 
 /**
@@ -229,6 +402,20 @@ static auto validateBearerToken(Webserver* webserver) -> bool {
  */
 static auto requireBearerToken(Webserver* webserver) -> bool {
     if (validateBearerToken(webserver)) {
+        return true;
+    }
+
+    sendJsonStatusMessage(webserver, HTTP_CODE_UNAUTHORIZED, "error", "Invalid or missing token");
+
+    Logger::warn(("Unauthorized request from " + webserver->raw().client().remoteIP().toString()).c_str(), "API");
+
+    return false;
+}
+
+static auto allowSetupModeWithoutToken() -> bool { return wifiManager != nullptr && wifiManager->isApMode(); }
+
+static auto requireBearerTokenOrSetupMode(Webserver* webserver) -> bool {
+    if (validateBearerToken(webserver) || allowSetupModeWithoutToken()) {
         return true;
     }
 
@@ -245,6 +432,41 @@ static auto requireBearerToken(Webserver* webserver) -> bool {
     Logger::warn(("Unauthorized request from " + webserver->raw().client().remoteIP().toString()).c_str(), "API");
 
     return false;
+}
+
+static auto normalizePairingCode(String code) -> String {
+    code.trim();
+    code.toUpperCase();
+
+    String normalized;
+    normalized.reserve(code.length());
+
+    for (size_t index = 0; index < code.length(); ++index) {
+        unsigned char value = static_cast<unsigned char>(code[index]);
+        if (isalnum(value) != 0) {
+            normalized += static_cast<char>(toupper(value));
+        }
+    }
+
+    return normalized;
+}
+
+static void drawCurrentStartupScreen() {
+    String currentIP = "unknown";
+    bool setupMode = false;
+    String setupSsid;
+    String setupPassword;
+    String pairingCode;
+
+    if (wifiManager != nullptr) {
+        currentIP = wifiManager->getIP().toString();
+        setupMode = wifiManager->isApMode();
+        setupSsid = wifiManager->getApSsid();
+        setupPassword = wifiManager->getApPassword();
+        pairingCode = wifiManager->getPairingCode();
+    }
+
+    DisplayManager::drawStartup(currentIP, setupMode, setupSsid, setupPassword, pairingCode);
 }
 
 /**
@@ -346,6 +568,124 @@ void handleTokenSave(Webserver* webserver) {
     webserver->raw().send(HTTP_CODE_OK, "application/json", json);
 
     Logger::info("API token updated", "API");
+}
+
+/**
+ * @brief Pair a desktop companion using the on-screen pairing code
+ * @param webserver Pointer to the Webserver instance
+ *
+ * @return void
+ */
+void handlePairingTokenPost(Webserver* webserver) {
+    if (wifiManager == nullptr) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "wifi manager is unavailable";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_INTERNAL_ERROR, "application/json", json);
+
+        return;
+    }
+
+    if (!webserver->raw().hasArg("plain") || webserver->raw().arg("plain").length() == 0) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "Missing JSON body";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", json);
+
+        return;
+    }
+
+    JsonDocument bodyDoc;
+    DeserializationError err = deserializeJson(bodyDoc, webserver->raw().arg("plain"));
+    if (err) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "Invalid JSON";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", json);
+
+        return;
+    }
+
+    String providedCode = normalizePairingCode(bodyDoc["code"] | "");
+    if (providedCode.length() == 0) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "code field is required";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", json);
+
+        return;
+    }
+
+    String expectedCode = normalizePairingCode(wifiManager->getPairingCode());
+    if (expectedCode.length() == 0 || !providedCode.equals(expectedCode)) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "pairing code is invalid";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(403, "application/json", json);
+
+        Logger::warn(("Rejected pairing request from " + webserver->raw().client().remoteIP().toString()).c_str(),
+                     "API");
+        return;
+    }
+
+    String token = configManager.getApiToken();
+    if (token.length() == 0) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "device token is not configured";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_INTERNAL_ERROR, "application/json", json);
+
+        return;
+    }
+
+    JsonDocument doc;
+    doc["status"] = "ok";
+    doc["device_url"] = "http://" + wifiManager->getIP().toString();
+    doc["api_token"] = token;
+    doc["mode"] = wifiManager->isApMode() ? "setup" : "network";
+
+    wifiManager->rotatePairingCode();
+    drawCurrentStartupScreen();
+
+    String json;
+    serializeJson(doc, json);
+
+    setCorsHeaders(webserver);
+    webserver->raw().sendHeader("Cache-Control", "no-store");
+    webserver->raw().send(HTTP_CODE_OK, "application/json", json);
+
+    Logger::info(("Device paired via on-screen code from " + webserver->raw().client().remoteIP().toString()).c_str(),
+                 "API");
 }
 
 /**
@@ -715,6 +1055,8 @@ void handleNtpStatus(Webserver* webserver) {
     doc["lastOk"] = ntpClient->lastSyncOk();
     doc["lastStatus"] = ntpClient->lastStatus();
     doc["lastSyncTime"] = ntpClient->lastSyncTime();
+    doc["currentTime"] = static_cast<uint32_t>(time(nullptr));
+    doc["timezone_offset_minutes"] = configManager.getTimezoneOffsetMinutes();
 
     String json;
     serializeJson(doc, json);
@@ -733,6 +1075,7 @@ void handleNtpConfigGet(Webserver* webserver) {
 
     JsonDocument doc;
     doc["ntp_server"] = configManager.getNtpServer();
+    doc["timezone_offset_minutes"] = configManager.getTimezoneOffsetMinutes();
 
     String json;
     serializeJson(doc, json);
@@ -781,12 +1124,13 @@ void handleNtpConfigSet(Webserver* webserver) {
         return;
     }
 
-    const char* server = ddoc["ntp_server"] | "";
+    const bool hasServer = !ddoc["ntp_server"].isNull();
+    const bool hasTimezoneOffset = ddoc["timezone_offset_minutes"].is<int>();
 
-    if (strlen(server) == 0) {
+    if (!hasServer && !hasTimezoneOffset) {
         JsonDocument doc;
         doc["status"] = "error";
-        doc["message"] = "ntp_server missing";
+        doc["message"] = "ntp_server or timezone_offset_minutes missing";
 
         String json;
         serializeJson(doc, json);
@@ -797,7 +1141,12 @@ void handleNtpConfigSet(Webserver* webserver) {
         return;
     }
 
-    configManager.setNtpServer(server);
+    String server = hasServer ? String(ddoc["ntp_server"] | "") : String(configManager.getNtpServer());
+    int timezoneOffsetMinutes =
+        hasTimezoneOffset ? ddoc["timezone_offset_minutes"].as<int>() : configManager.getTimezoneOffsetMinutes();
+
+    configManager.setNtpServer(server.c_str());
+    configManager.setTimezoneOffsetMinutes(static_cast<int16_t>(timezoneOffsetMinutes));
 
     if (!configManager.save()) {
         JsonDocument doc;
@@ -822,6 +1171,7 @@ void handleNtpConfigSet(Webserver* webserver) {
     JsonDocument doc;
     doc["status"] = "ok";
     doc["ntp_server"] = server;
+    doc["timezone_offset_minutes"] = configManager.getTimezoneOffsetMinutes();
     String json;
     serializeJson(doc, json);
 
@@ -909,12 +1259,20 @@ void handleDisplayRotationSet(Webserver* webserver) {
     auto newRotation = static_cast<uint8_t>(rotation);
     configManager.setLCDRotation(newRotation);
     String currentIP = "unknown";
+    bool setupMode = false;
+    String setupSsid;
+    String setupPassword;
+    String pairingCode;
 
     if (wifiManager != nullptr) {
         currentIP = wifiManager->getIP().toString();
+        setupMode = wifiManager->isApMode();
+        setupSsid = wifiManager->getApSsid();
+        setupPassword = wifiManager->getApPassword();
+        pairingCode = wifiManager->getPairingCode();
     }
 
-    DisplayManager::setRotation(newRotation, currentIP);
+    DisplayManager::setRotation(newRotation, currentIP, setupMode, setupSsid, setupPassword, pairingCode);
 
     if (!configManager.save()) {
         JsonDocument doc;
@@ -941,6 +1299,245 @@ void handleDisplayRotationSet(Webserver* webserver) {
     webserver->raw().send(HTTP_CODE_OK, "application/json", json);
 
     Logger::info(("Display rotation updated to " + String(newRotation)).c_str(), "API");
+}
+
+/**
+ * @brief Get display brightness configuration
+ */
+void handleDisplayBrightnessGet(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    JsonDocument doc;
+    doc["brightness"] = configManager.getLCDBrightnessSafe();
+    doc["min"] = 0;
+    doc["max"] = 100;
+
+    String json;
+    serializeJson(doc, json);
+
+    setCorsHeaders(webserver);
+    webserver->raw().send(HTTP_CODE_OK, "application/json", json);
+}
+
+/**
+ * @brief Set display brightness configuration
+ */
+void handleDisplayBrightnessSet(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    if (!webserver->raw().hasArg("plain") || webserver->raw().arg("plain").length() == 0) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "Missing JSON body";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", json);
+
+        return;
+    }
+
+    String body = webserver->raw().arg("plain");
+    JsonDocument ddoc;
+    DeserializationError err = deserializeJson(ddoc, body);
+
+    if (err || !ddoc["brightness"].is<int>()) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "Invalid JSON or missing brightness";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", json);
+
+        return;
+    }
+
+    int brightness = ddoc["brightness"].as<int>();
+    const int brightnessRangeMin = 0;
+    const int brightnessRangeMax = 100;
+
+    if (brightness < brightnessRangeMin || brightness > brightnessRangeMax) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] =
+            "brightness must be between " + String(brightnessRangeMin) + " and " + String(brightnessRangeMax);
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", json);
+
+        return;
+    }
+
+    auto newBrightness = static_cast<uint8_t>(brightness);
+    configManager.setLCDBrightness(newBrightness);
+    DisplayManager::setBrightness(newBrightness);
+
+    if (!configManager.save()) {
+        JsonDocument doc;
+        doc["status"] = "error";
+        doc["message"] = "Failed to save config";
+
+        String json;
+        serializeJson(doc, json);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_INTERNAL_ERROR, "application/json", json);
+
+        return;
+    }
+
+    JsonDocument doc;
+    doc["status"] = "ok";
+    doc["brightness"] = configManager.getLCDBrightnessSafe();
+
+    String json;
+    serializeJson(doc, json);
+
+    setCorsHeaders(webserver);
+    webserver->raw().send(HTTP_CODE_OK, "application/json", json);
+
+    Logger::info(("Display brightness updated to " + String(configManager.getLCDBrightnessSafe()) + "%").c_str(),
+                 "API");
+}
+
+/**
+ * @brief Get the latest pushed Claude usage snapshot
+ */
+void handleClaudeUsageGet(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    const size_t written = ClaudeUsage::writeJson(g_claudeApiJsonBuffer, sizeof(g_claudeApiJsonBuffer));
+    if (written == 0) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_INTERNAL_ERROR, "error", "Claude usage JSON overflow");
+        return;
+    }
+
+    sendJsonBuffer(webserver, HTTP_CODE_OK, g_claudeApiJsonBuffer, written);
+}
+
+/**
+ * @brief Push a Claude usage snapshot from a desktop or phone companion
+ */
+void handleClaudeUsagePost(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    if (!webserver->raw().hasArg("plain")) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_BAD_REQUEST, "error", "Missing JSON body");
+        return;
+    }
+
+    const String& body = webserver->raw().arg("plain");
+    if (body.length() == 0) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_BAD_REQUEST, "error", "Missing JSON body");
+        return;
+    }
+
+    if (body.length() > CLAUDE_USAGE_BODY_MAX_BYTES) {
+        sendJsonStatusMessage(webserver, 413, "error", "Claude usage body too large");
+        return;
+    }
+
+    g_claudeApiErrorBuffer[0] = '\0';
+    if (!ClaudeUsage::updateFromJsonText(body.c_str(), g_claudeApiErrorBuffer, sizeof(g_claudeApiErrorBuffer))) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_BAD_REQUEST, "error", g_claudeApiErrorBuffer);
+        return;
+    }
+
+    const int written = snprintf(g_claudeApiJsonBuffer, sizeof(g_claudeApiJsonBuffer),
+                                 "{\"status\":\"ok\",\"valid_after_update\":%s,\"display_layout\":\"B\","
+                                 "\"pet_rotation\":\"disabled\",\"uptime_ms\":%lu,\"free_heap\":%u}",
+                                 ClaudeUsage::hasSnapshot() ? "true" : "false", static_cast<unsigned long>(millis()),
+                                 static_cast<unsigned int>(ESP.getFreeHeap()));
+    if (written < 0 || static_cast<size_t>(written) >= sizeof(g_claudeApiJsonBuffer)) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_INTERNAL_ERROR, "error", "Claude usage response overflow");
+        return;
+    }
+
+    sendJsonBuffer(webserver, HTTP_CODE_OK, g_claudeApiJsonBuffer, static_cast<size_t>(written));
+}
+
+/**
+ * @brief Clear the latest pushed Claude usage snapshot
+ */
+void handleClaudeUsageClear(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    ClaudeUsage::clear();
+    sendJsonStatusMessage(webserver, HTTP_CODE_OK, "ok", "Claude usage cleared");
+}
+
+/**
+ * @brief Get Claude usage display layout
+ */
+void handleClaudeUsageLayoutGet(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    static constexpr const char* RESPONSE = "{\"layout\":\"B\",\"options\":[\"B\"],\"pet_rotation\":\"disabled\"}";
+    sendJsonBuffer(webserver, HTTP_CODE_OK, RESPONSE, strlen(RESPONSE));
+}
+
+/**
+ * @brief Set Claude usage display layout
+ */
+void handleClaudeUsageLayoutSet(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    if (!webserver->raw().hasArg("plain")) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_BAD_REQUEST, "error", "Missing JSON body");
+        return;
+    }
+
+    const String& body = webserver->raw().arg("plain");
+    if (body.length() == 0) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_BAD_REQUEST, "error", "Missing JSON body");
+        return;
+    }
+
+    const char normalized = parseClaudeUsageLayout(body.c_str());
+
+    if (normalized != 'B') {
+        sendJsonStatusMessage(webserver, HTTP_CODE_BAD_REQUEST, "error", "layout is fixed to B");
+        return;
+    }
+
+    char selected[2] = {'B', '\0'};
+    configManager.setClaudeUsageLayout(selected);
+
+    if (!configManager.save()) {
+        sendJsonStatusMessage(webserver, HTTP_CODE_INTERNAL_ERROR, "error", "Failed to save config");
+        return;
+    }
+
+    if (ClaudeUsage::hasSnapshot()) {
+        ClaudeUsage::requestRedraw();
+    }
+
+    static constexpr const char* RESPONSE = "{\"status\":\"ok\",\"layout\":\"B\",\"pet_rotation\":\"disabled\"}";
+    sendJsonBuffer(webserver, HTTP_CODE_OK, RESPONSE, strlen(RESPONSE));
+
+    Logger::info("Claude usage layout fixed to B", "API");
 }
 
 /**
@@ -1113,8 +1710,9 @@ void handlePlayGif(Webserver* webserver) {
 
     JsonDocument resp;
 
-    resp["status"] = playOk ? "playing" : "error";
+    resp["status"] = playOk ? "queued" : "error";
     resp["file"] = foundPath;
+    resp["deferred"] = playOk;
 
     String jsonOut;
 
@@ -1136,7 +1734,8 @@ void handleStopGif(Webserver* webserver) {
 
     const bool stopped = DisplayManager::stopGif();
 
-    resp["status"] = stopped ? "stopped" : "error";
+    resp["status"] = stopped ? "queued_stop" : "error";
+    resp["deferred"] = stopped;
 
     String jsonOut;
     serializeJson(resp, jsonOut);
@@ -1240,7 +1839,7 @@ void handleDeleteGif(Webserver* webserver) {
  * @brief Handle WiFi scan
  */
 void handleWifiScan(Webserver* webserver) {
-    if (!requireBearerToken(webserver)) {
+    if (!requireBearerTokenOrSetupMode(webserver)) {
         return;
     }
 
@@ -1262,7 +1861,20 @@ void handleWifiScan(Webserver* webserver) {
  * @brief Handle WiFi connect request
  */
 void handleWifiConnect(Webserver* webserver) {
-    if (!requireBearerToken(webserver)) {
+    if (!requireBearerTokenOrSetupMode(webserver)) {
+        return;
+    }
+
+    if (!webserver->raw().hasArg("plain") || webserver->raw().arg("plain").length() == 0) {
+        JsonDocument resp;
+        resp["status"] = "error";
+        resp["message"] = "missing json body";
+
+        String jsonOut;
+        serializeJson(resp, jsonOut);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", jsonOut);
         return;
     }
 
@@ -1280,7 +1892,7 @@ void handleWifiConnect(Webserver* webserver) {
         serializeJson(resp, jsonOut);
 
         setCorsHeaders(webserver);
-        webserver->raw().send(HTTP_CODE_INTERNAL_ERROR, "application/json", jsonOut);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", jsonOut);
 
         return;
     }
@@ -1299,7 +1911,34 @@ void handleWifiConnect(Webserver* webserver) {
         serializeJson(resp, jsonOut);
 
         setCorsHeaders(webserver);
-        webserver->raw().send(HTTP_CODE_INTERNAL_ERROR, "application/json", jsonOut);
+        webserver->raw().send(HTTP_CODE_BAD_REQUEST, "application/json", jsonOut);
+
+        return;
+    }
+
+    const bool setupMode = allowSetupModeWithoutToken();
+
+    if (setupMode) {
+        configManager.setWiFi(ssid, password);
+        const bool saveOk = configManager.save();
+
+        JsonDocument resp;
+        resp["status"] = saveOk ? "saved" : "error";
+        resp["ssid"] = ssid;
+        resp["message"] = saveOk ? "wifi saved, rebooting" : "failed to save configuration";
+        resp["rebooting"] = saveOk;
+
+        String jsonOut;
+        serializeJson(resp, jsonOut);
+
+        setCorsHeaders(webserver);
+        webserver->raw().send(saveOk ? HTTP_CODE_OK : HTTP_CODE_INTERNAL_ERROR, "application/json", jsonOut);
+
+        if (saveOk) {
+            int constexpr rebootDelayMs = 1000;
+            delay(rebootDelayMs);
+            ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
+        }
 
         return;
     }
@@ -1332,20 +1971,96 @@ void handleWifiConnect(Webserver* webserver) {
 }
 
 /**
+ * @brief Clear saved WiFi credentials and reboot into first-run network flow
+ */
+void handleWifiForget(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    configManager.setWiFi("", "");
+    bool saveOk = configManager.save();
+
+    JsonDocument resp;
+    resp["status"] = saveOk ? "ok" : "error";
+
+    if (saveOk) {
+        resp["message"] = "wifi credentials cleared";
+        resp["rebooting"] = true;
+    } else {
+        resp["message"] = "failed to save configuration";
+    }
+
+    String jsonOut;
+    serializeJson(resp, jsonOut);
+
+    setCorsHeaders(webserver);
+    webserver->raw().send(saveOk ? HTTP_CODE_OK : HTTP_CODE_INTERNAL_ERROR, "application/json", jsonOut);
+
+    if (saveOk) {
+        int constexpr rebootDelayMs = 1000;
+        delay(rebootDelayMs);
+        ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
+    }
+}
+
+/**
+ * @brief Clear saved WiFi and API token, then reboot into first-run setup mode
+ */
+void handleFactoryReset(Webserver* webserver) {
+    if (!requireBearerToken(webserver)) {
+        return;
+    }
+
+    configManager.setWiFi("", "");
+    configManager.setApiToken("");
+    ClaudeUsage::clear();
+
+    const bool saveOk = configManager.save();
+
+    JsonDocument resp;
+    resp["status"] = saveOk ? "ok" : "error";
+
+    if (saveOk) {
+        resp["message"] = "factory reset saved";
+        resp["rebooting"] = true;
+        resp["next_boot_setup_mode"] = true;
+    } else {
+        resp["message"] = "failed to save configuration";
+    }
+
+    String jsonOut;
+    serializeJson(resp, jsonOut);
+
+    setCorsHeaders(webserver);
+    webserver->raw().send(saveOk ? HTTP_CODE_OK : HTTP_CODE_INTERNAL_ERROR, "application/json", jsonOut);
+
+    if (saveOk) {
+        int constexpr rebootDelayMs = 1000;
+        delay(rebootDelayMs);
+        ESP.restart();  // NOLINT(readability-static-accessed-through-instance)
+    }
+}
+
+/**
  * @brief WiFi status
  */
 void handleWifiStatus(Webserver* webserver) {
-    if (!requireBearerToken(webserver)) {
+    if (!requireBearerTokenOrSetupMode(webserver)) {
         return;
     }
 
     JsonDocument resp;
 
+    const bool apMode = allowSetupModeWithoutToken();
     bool connected = (wifiManager != nullptr) && WiFiManager::isConnected();
 
     resp["connected"] = connected;
+    resp["ap_mode"] = apMode;
     resp["ssid"] = connected ? WiFiManager::getConnectedSSID() : "";
     resp["ip"] = connected ? wifiManager->getIP().toString() : "";
+    resp["setup_ssid"] = apMode && wifiManager != nullptr ? wifiManager->getApSsid() : "";
+    resp["setup_ip"] = apMode && wifiManager != nullptr ? wifiManager->getIP().toString() : "";
 
     String jsonOut;
     serializeJson(resp, jsonOut);
