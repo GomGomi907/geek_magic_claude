@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 namespace GeekMagicClaudeUsageTray;
@@ -313,15 +314,8 @@ internal sealed class PsmuxAutoContinueService : IDisposable
 
         try
         {
-            string? text = node.GetValue<string?>();
-            if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out epoch))
+            if (TryReadEpochText(ReadScalarText(node), out epoch))
             {
-                return true;
-            }
-
-            if (DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out DateTimeOffset parsed))
-            {
-                epoch = parsed.ToUnixTimeSeconds();
                 return true;
             }
         }
@@ -331,6 +325,67 @@ internal sealed class PsmuxAutoContinueService : IDisposable
         }
 
         return false;
+    }
+
+    private static bool TryReadEpochText(string? text, out long epoch)
+    {
+        epoch = 0L;
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return false;
+        }
+
+        if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out epoch))
+        {
+            return true;
+        }
+
+        if (DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.RoundtripKind | DateTimeStyles.AllowWhiteSpaces,
+                out DateTimeOffset parsed) ||
+            DateTimeOffset.TryParse(
+                text,
+                CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal | DateTimeStyles.AllowWhiteSpaces,
+                out parsed) ||
+            DateTimeOffset.TryParse(
+                text,
+                CultureInfo.CurrentCulture,
+                DateTimeStyles.AssumeLocal | DateTimeStyles.AllowWhiteSpaces,
+                out parsed))
+        {
+            epoch = parsed.ToUnixTimeSeconds();
+            return true;
+        }
+
+        return false;
+    }
+
+    private static string? ReadScalarText(JsonNode node)
+    {
+        if (node is not JsonValue jsonValue)
+        {
+            return node.ToJsonString().Trim('"');
+        }
+
+        if (jsonValue.TryGetValue<string>(out string? text))
+        {
+            return text;
+        }
+
+        if (jsonValue.TryGetValue<JsonElement>(out JsonElement element))
+        {
+            return element.ValueKind switch
+            {
+                JsonValueKind.String => element.GetString(),
+                JsonValueKind.Number => element.GetRawText(),
+                _ => element.ToString()
+            };
+        }
+
+        return node.ToJsonString().Trim('"');
     }
 
     private static bool ReadOptionalBoolean(JsonNode? node, bool defaultValue)

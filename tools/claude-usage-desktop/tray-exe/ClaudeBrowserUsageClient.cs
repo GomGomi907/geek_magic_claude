@@ -474,7 +474,7 @@ internal sealed class ClaudeBrowserUsageClient : IDisposable
             return true;
         }
 
-        if (TryReadString(node, out string text) &&
+        if (TryReadScalarString(node, out string text) &&
             TryParseEpochText(text, out uint parsedEpoch) &&
             parsedEpoch > 0U)
         {
@@ -482,7 +482,7 @@ internal sealed class ClaudeBrowserUsageClient : IDisposable
             return true;
         }
 
-        if (TryReadString(node, out text) && !string.IsNullOrWhiteSpace(text))
+        if (!string.IsNullOrWhiteSpace(text))
         {
             epochNode = text;
             return true;
@@ -541,6 +541,28 @@ internal sealed class ClaudeBrowserUsageClient : IDisposable
         }
 
         return false;
+    }
+
+    private static bool TryReadScalarString(JsonNode? node, out string value)
+    {
+        if (TryReadString(node, out value))
+        {
+            return true;
+        }
+
+        if (node is JsonValue jsonValue && jsonValue.TryGetValue<JsonElement>(out JsonElement element))
+        {
+            value = element.ValueKind switch
+            {
+                JsonValueKind.String => element.GetString() ?? string.Empty,
+                JsonValueKind.Number => element.GetRawText(),
+                _ => element.ToString()
+            };
+            return !string.IsNullOrWhiteSpace(value);
+        }
+
+        value = node?.ToJsonString().Trim('"') ?? string.Empty;
+        return !string.IsNullOrWhiteSpace(value) && value != "null";
     }
 
     private static bool TryReadUInt32(JsonNode? node, out uint value)

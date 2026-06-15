@@ -44,6 +44,7 @@
 
 - 설정 파일: `%APPDATA%\GeekMagicClaudeUsage\config.json`
 - 로그 파일: `%APPDATA%\GeekMagicClaudeUsage\companion.log`
+- 로그 파일은 자동 삭제/회전하지 않고 계속 누적됩니다. 필요하면 이 파일을 직접 지워도 다음 실행 때 다시 생성됩니다.
 - 브라우저 프로필: `%APPDATA%\GeekMagicClaudeUsage\browser-profile`
 
 ## 문제 해결
