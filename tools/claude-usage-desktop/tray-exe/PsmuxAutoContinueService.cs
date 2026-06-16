@@ -43,7 +43,7 @@ internal sealed class PsmuxAutoContinueService : IDisposable
             return;
         }
 
-        UsageResetCandidate? candidate = FindEarliestFullUsageReset(payload);
+        UsageResetCandidate? candidate = FindLatestFullUsageReset(payload);
         if (candidate is null)
         {
             CancelPending();
@@ -221,7 +221,7 @@ internal sealed class PsmuxAutoContinueService : IDisposable
         }
     }
 
-    private static UsageResetCandidate? FindEarliestFullUsageReset(JsonObject payload)
+    private static UsageResetCandidate? FindLatestFullUsageReset(JsonObject payload)
     {
         UsageResetCandidate? best = null;
         foreach ((string key, string label) in UsageLimits)
@@ -232,7 +232,7 @@ internal sealed class PsmuxAutoContinueService : IDisposable
             }
 
             UsageResetCandidate confirmedCandidate = candidate!;
-            if (best is null || confirmedCandidate.ResetEpoch < best.ResetEpoch)
+            if (best is null || confirmedCandidate.ResetEpoch > best.ResetEpoch)
             {
                 best = confirmedCandidate;
             }
